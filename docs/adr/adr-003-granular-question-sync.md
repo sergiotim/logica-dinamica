@@ -84,6 +84,6 @@ Nenhuma alteração no `prisma/schema.prisma` é necessária (`Phase`, `Question
 Ao implementar este ADR no código, atualizar no mesmo PR:
 - Status deste arquivo (`ADR-003`) para **Aceito & Implementado**
 - [ADR-001](./adr-001-granular-sync-neon-adapter.md) (nota de substituição definitiva do `PUT /api/phases/[id]`)
-- [SPEC-005 — Autenticação, RBAC e Neon Postgres](./auth-db-spec.md) (seção 6.1 de endpoints)
-- [SPEC-008 — Visibilidade de Fases e Questões](./visibility-spec.md) (seção 3.3 substituindo referência a `syncSinglePhaseToDb` por `updateQuestionInDb` / `createQuestionInDb`)
+- [SPEC-005 — Autenticação, RBAC e Neon Postgres](../specs/auth-db-spec.md) (seção 6.1 de endpoints)
+- [SPEC-008 — Visibilidade de Fases e Questões](../specs/visibility-spec.md) (seção 3.3 substituindo referência a `syncSinglePhaseToDb` por `updateQuestionInDb` / `createQuestionInDb`)
 - [CHANGELOG.md](../../CHANGELOG.md)

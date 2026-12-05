@@ -209,8 +209,158 @@ export async function getAnalyticsOverview(): Promise<GlobalAnalyticsData> {
 }
 
 /**
+ * Filtra fases ativas (sem sufixo `:oculta`) e suas respectivas questões ativas (`oculta !== true`).
+ */
+function filterActivePhasesWithQuestions<
+  TPhase extends { icon: string | null; questions: { content?: unknown }[] }
+>(rawPhases: TPhase[]): TPhase[] {
+  return rawPhases
+    .filter((p) => {
+      const [, flag] = (p.icon || '').split(':');
+      return flag !== 'oculta';
+    })
+    .map((phase) => ({
+      ...phase,
+      questions: phase.questions.filter((q) => {
+        const content =
+          typeof q.content === 'object' && q.content !== null
+            ? (q.content as Record<string, unknown>)
+            : {};
+        return content.oculta !== true;
+      }),
+    }));
+}
+
+/**
+ * Agrega métricas de um estudante considerando apenas submissões pertencentes às questões ativas.
+ */
+function buildStudentMetricItem(
+  student: { id: string; name: string | null; email: string | null; image: string | null },
+  studentSubs: {
+    questionId: string;
+    isCorrect: boolean;
+    answer: unknown;
+    createdAt: Date | string;
+  }[],
+  phasesWithActiveQuestions: {
+    id: string;
+    title: string;
+    questions: {
+      id: string;
+      type: string;
+      topic: string;
+      enunciado: string;
+    }[];
+  }[],
+  allActiveQuestions: { id: string }[],
+  activeQuestionIds: Set<string>
+): StudentMetricItem {
+  const activeStudentSubs = studentSubs.filter((s) => activeQuestionIds.has(s.questionId));
+  const totalQuestoesAtivas = allActiveQuestions.length;
+
+  const subsByQuestion = new Map<string, typeof activeStudentSubs>();
+  for (const sub of activeStudentSubs) {
+    const existing = subsByQuestion.get(sub.questionId) || [];
+    existing.push(sub);
+    subsByQuestion.set(sub.questionId, existing);
+  }
+
+  const completedQuestionIds = new Set<string>();
+  let acertosDePrimeira = 0;
+
+  for (const q of allActiveQuestions) {
+    const qSubs = subsByQuestion.get(q.id) || [];
+    const hasCorrect = qSubs.some((s) => s.isCorrect);
+    if (hasCorrect) {
+      completedQuestionIds.add(q.id);
+      // Foi de primeira se a primeira tentativa já foi correta (0 erros antes)
+      if (qSubs[0]?.isCorrect) {
+        acertosDePrimeira++;
+      }
+    }
+  }
+
+  const questoesConcluidas = completedQuestionIds.size;
+  const porcentagemConcluida =
+    totalQuestoesAtivas > 0
+      ? Number(((questoesConcluidas / totalQuestoesAtivas) * 100).toFixed(1))
+      : 0;
+  const porcentagemRestante =
+    totalQuestoesAtivas > 0
+      ? Number((100 - porcentagemConcluida).toFixed(1))
+      : 100;
+
+  const totalErros = activeStudentSubs.filter((s) => !s.isCorrect).length;
+
+  let ultimaAtividade: string | null = null;
+  if (activeStudentSubs.length > 0) {
+    const lastSub = activeStudentSubs[activeStudentSubs.length - 1];
+    ultimaAtividade =
+      lastSub.createdAt instanceof Date
+        ? lastSub.createdAt.toISOString()
+        : String(lastSub.createdAt);
+  }
+
+  // Detalhamento do Raio-X por fase
+  const fases: StudentPhaseDetail[] = phasesWithActiveQuestions.map((phase) => {
+    let phaseCompletedCount = 0;
+    const questoes: StudentQuestionDetail[] = phase.questions.map((q) => {
+      const qSubs = subsByQuestion.get(q.id) || [];
+      const tentativasTotal = qSubs.length;
+      const errosCount = qSubs.filter((s) => !s.isCorrect).length;
+      const isResolved = qSubs.some((s) => s.isCorrect);
+      const ultimaResposta = qSubs.length > 0 ? qSubs[qSubs.length - 1].answer : null;
+
+      let status: QuestionStudentStatus = 'nao_iniciada';
+      if (isResolved && errosCount === 0) {
+        status = 'de_primeira';
+        phaseCompletedCount++;
+      } else if (isResolved && errosCount > 0) {
+        status = 'com_dificuldade';
+        phaseCompletedCount++;
+      } else if (!isResolved && errosCount > 0) {
+        status = 'pendente_com_erros';
+      }
+
+      return {
+        questionId: q.id,
+        enunciado: q.enunciado,
+        topico: q.topic,
+        tipo: q.type.toLowerCase(),
+        status,
+        errosCount,
+        tentativasTotal,
+        ultimaResposta,
+      };
+    });
+
+    return {
+      phaseId: phase.id,
+      titulo: phase.title,
+      totalQuestoes: phase.questions.length,
+      questoesConcluidas: phaseCompletedCount,
+      questoes,
+    };
+  });
+
+  return {
+    id: student.id,
+    name: student.name || 'Estudante sem nome',
+    email: student.email || '',
+    image: student.image,
+    questoesConcluidas,
+    totalQuestoesAtivas,
+    porcentagemConcluida,
+    porcentagemRestante,
+    totalErros,
+    acertosDePrimeira,
+    ultimaAtividade,
+    fases,
+  };
+}
+
+/**
  * Agregação de métricas centrada no estudante (SPEC-007 v2.8.0)
- * [NÃO IMPLEMENTADO - FASE VERMELHA TDD]
  */
 export async function getStudentAnalyticsOverview(): Promise<StudentAnalyticsOverviewData> {
   const rawStudents = await prisma.user.findMany({
@@ -236,29 +386,9 @@ export async function getStudentAnalyticsOverview(): Promise<StudentAnalyticsOve
     },
   });
 
-  // Filtra fases ativas (não marcadas com :oculta)
-  const activePhases = rawPhases.filter((p) => {
-    const [, flag] = (p.icon || '').split(':');
-    return flag !== 'oculta';
-  });
-
-  // Mapeia questões ativas de cada fase
-  const phasesWithActiveQuestions = activePhases.map((phase) => {
-    const activeQuestions = phase.questions.filter((q) => {
-      const content =
-        typeof q.content === 'object' && q.content !== null
-          ? (q.content as Record<string, unknown>)
-          : {};
-      return content.oculta !== true;
-    });
-    return {
-      ...phase,
-      questions: activeQuestions,
-    };
-  });
-
+  const phasesWithActiveQuestions = filterActivePhasesWithQuestions(rawPhases);
   const allActiveQuestions = phasesWithActiveQuestions.flatMap((p) => p.questions);
-  const totalQuestoesAtivas = allActiveQuestions.length;
+  const activeQuestionIds = new Set(allActiveQuestions.map((q) => q.id));
 
   // Busca todas as submissões dos alunos cadastrados ordenadas por data crescente
   const submissions = studentIds.length > 0
@@ -270,108 +400,13 @@ export async function getStudentAnalyticsOverview(): Promise<StudentAnalyticsOve
 
   const studentMetricItems: StudentMetricItem[] = students.map((student) => {
     const studentSubs = submissions.filter((s) => s.userId === student.id);
-
-    // Mapeamento de submissões por questão
-    const subsByQuestion = new Map<string, typeof studentSubs>();
-    for (const sub of studentSubs) {
-      const existing = subsByQuestion.get(sub.questionId) || [];
-      existing.push(sub);
-      subsByQuestion.set(sub.questionId, existing);
-    }
-
-    // Questões ativas concluídas com pelo menos 1 acerto
-    const completedQuestionIds = new Set<string>();
-    let acertosDePrimeira = 0;
-
-    for (const q of allActiveQuestions) {
-      const qSubs = subsByQuestion.get(q.id) || [];
-      const hasCorrect = qSubs.some((s) => s.isCorrect);
-      if (hasCorrect) {
-        completedQuestionIds.add(q.id);
-        // Foi de primeira se a primeira tentativa já foi correta (0 erros antes)
-        if (qSubs[0]?.isCorrect) {
-          acertosDePrimeira++;
-        }
-      }
-    }
-
-    const questoesConcluidas = completedQuestionIds.size;
-    const porcentagemConcluida =
-      totalQuestoesAtivas > 0
-        ? Number(((questoesConcluidas / totalQuestoesAtivas) * 100).toFixed(1))
-        : 0;
-    const porcentagemRestante =
-      totalQuestoesAtivas > 0
-        ? Number((100 - porcentagemConcluida).toFixed(1))
-        : 100;
-
-    const totalErros = studentSubs.filter((s) => !s.isCorrect).length;
-
-    let ultimaAtividade: string | null = null;
-    if (studentSubs.length > 0) {
-      const lastSub = studentSubs[studentSubs.length - 1];
-      ultimaAtividade =
-        lastSub.createdAt instanceof Date
-          ? lastSub.createdAt.toISOString()
-          : String(lastSub.createdAt);
-    }
-
-    // Detalhamento do Raio-X por fase
-    const fases: StudentPhaseDetail[] = phasesWithActiveQuestions.map((phase) => {
-      let phaseCompletedCount = 0;
-      const questoes: StudentQuestionDetail[] = phase.questions.map((q) => {
-        const qSubs = subsByQuestion.get(q.id) || [];
-        const tentativasTotal = qSubs.length;
-        const errosCount = qSubs.filter((s) => !s.isCorrect).length;
-        const isResolved = qSubs.some((s) => s.isCorrect);
-        const ultimaResposta = qSubs.length > 0 ? qSubs[qSubs.length - 1].answer : null;
-
-        let status: QuestionStudentStatus = 'nao_iniciada';
-        if (isResolved && errosCount === 0) {
-          status = 'de_primeira';
-          phaseCompletedCount++;
-        } else if (isResolved && errosCount > 0) {
-          status = 'com_dificuldade';
-          phaseCompletedCount++;
-        } else if (!isResolved && errosCount > 0) {
-          status = 'pendente_com_erros';
-        }
-
-        return {
-          questionId: q.id,
-          enunciado: q.enunciado,
-          topico: q.topic,
-          tipo: q.type.toLowerCase(),
-          status,
-          errosCount,
-          tentativasTotal,
-          ultimaResposta,
-        };
-      });
-
-      return {
-        phaseId: phase.id,
-        titulo: phase.title,
-        totalQuestoes: phase.questions.length,
-        questoesConcluidas: phaseCompletedCount,
-        questoes,
-      };
-    });
-
-    return {
-      id: student.id,
-      name: student.name || 'Estudante sem nome',
-      email: student.email || '',
-      image: student.image,
-      questoesConcluidas,
-      totalQuestoesAtivas,
-      porcentagemConcluida,
-      porcentagemRestante,
-      totalErros,
-      acertosDePrimeira,
-      ultimaAtividade,
-      fases,
-    };
+    return buildStudentMetricItem(
+      student,
+      studentSubs,
+      phasesWithActiveQuestions,
+      allActiveQuestions,
+      activeQuestionIds
+    );
   });
 
   const totalStudents = students.length;
@@ -804,133 +839,25 @@ export async function getStudentDetailAnalytics(studentId: string): Promise<Stud
     },
   });
 
-  const activePhases = rawPhases.filter((p) => {
-    const [, flag] = (p.icon || '').split(':');
-    return flag !== 'oculta';
-  });
-
-  const phasesWithActiveQuestions = activePhases.map((phase) => {
-    const activeQuestions = phase.questions.filter((q) => {
-      const content =
-        typeof q.content === 'object' && q.content !== null
-          ? (q.content as Record<string, unknown>)
-          : {};
-      return content.oculta !== true;
-    });
-    return {
-      ...phase,
-      questions: activeQuestions,
-    };
-  });
-
+  const phasesWithActiveQuestions = filterActivePhasesWithQuestions(rawPhases);
   const allActiveQuestions = phasesWithActiveQuestions.flatMap((p) => p.questions);
-  const totalQuestoesAtivas = allActiveQuestions.length;
+  const activeQuestionIds = new Set(allActiveQuestions.map((q) => q.id));
 
   const studentSubs = await prisma.submission.findMany({
     where: { userId: studentId },
     orderBy: { createdAt: 'asc' },
   });
 
-  const subsByQuestion = new Map<string, typeof studentSubs>();
-  for (const sub of studentSubs) {
-    const existing = subsByQuestion.get(sub.questionId) || [];
-    existing.push(sub);
-    subsByQuestion.set(sub.questionId, existing);
-  }
-
-  const completedQuestionIds = new Set<string>();
-  let acertosDePrimeira = 0;
-
-  for (const q of allActiveQuestions) {
-    const qSubs = subsByQuestion.get(q.id) || [];
-    const hasCorrect = qSubs.some((s) => s.isCorrect);
-    if (hasCorrect) {
-      completedQuestionIds.add(q.id);
-      if (qSubs[0]?.isCorrect) {
-        acertosDePrimeira++;
-      }
-    }
-  }
-
-  const questoesConcluidas = completedQuestionIds.size;
-  const porcentagemConcluida =
-    totalQuestoesAtivas > 0
-      ? Number(((questoesConcluidas / totalQuestoesAtivas) * 100).toFixed(1))
-      : 0;
-  const porcentagemRestante =
-    totalQuestoesAtivas > 0
-      ? Number((100 - porcentagemConcluida).toFixed(1))
-      : 100;
-
-  const totalErros = studentSubs.filter((s) => !s.isCorrect).length;
-
-  let ultimaAtividade: string | null = null;
-  if (studentSubs.length > 0) {
-    const lastSub = studentSubs[studentSubs.length - 1];
-    ultimaAtividade =
-      lastSub.createdAt instanceof Date
-        ? lastSub.createdAt.toISOString()
-        : String(lastSub.createdAt);
-  }
-
-  const fases: StudentPhaseDetail[] = phasesWithActiveQuestions.map((phase) => {
-    let phaseCompletedCount = 0;
-    const questoes: StudentQuestionDetail[] = phase.questions.map((q) => {
-      const qSubs = subsByQuestion.get(q.id) || [];
-      const tentativasTotal = qSubs.length;
-      const errosCount = qSubs.filter((s) => !s.isCorrect).length;
-      const isResolved = qSubs.some((s) => s.isCorrect);
-      const ultimaResposta = qSubs.length > 0 ? qSubs[qSubs.length - 1].answer : null;
-
-      let status: QuestionStudentStatus = 'nao_iniciada';
-      if (isResolved && errosCount === 0) {
-        status = 'de_primeira';
-        phaseCompletedCount++;
-      } else if (isResolved && errosCount > 0) {
-        status = 'com_dificuldade';
-        phaseCompletedCount++;
-      } else if (!isResolved && errosCount > 0) {
-        status = 'pendente_com_erros';
-      }
-
-      return {
-        questionId: q.id,
-        enunciado: q.enunciado,
-        topico: q.topic,
-        tipo: q.type.toLowerCase(),
-        status,
-        errosCount,
-        tentativasTotal,
-        ultimaResposta,
-      };
-    });
-
-    return {
-      phaseId: phase.id,
-      titulo: phase.title,
-      totalQuestoes: phase.questions.length,
-      questoesConcluidas: phaseCompletedCount,
-      questoes,
-    };
-  });
-
-  const studentMetric: StudentMetricItem = {
-    id: student.id,
-    name: student.name || 'Estudante sem nome',
-    email: student.email || '',
-    image: student.image,
-    questoesConcluidas,
-    totalQuestoesAtivas,
-    porcentagemConcluida,
-    porcentagemRestante,
-    totalErros,
-    acertosDePrimeira,
-    ultimaAtividade,
-    fases,
-  };
+  const studentMetric = buildStudentMetricItem(
+    student,
+    studentSubs,
+    phasesWithActiveQuestions,
+    allActiveQuestions,
+    activeQuestionIds
+  );
 
   return {
     student: studentMetric,
-    fases,
+    fases: studentMetric.fases || [],
   };
 }

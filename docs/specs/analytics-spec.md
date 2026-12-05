@@ -160,7 +160,7 @@ Estrutura hierárquica por fases e questões para exibição no modal:
 | Cenário | Comportamento Esperado |
 | :--- | :--- |
 | **Aluno registrado no Google Auth mas que nunca abriu o quiz:** | Aparece na tabela com `0% concluído`, `100% restante`, `0 erros` e status "Não iniciado". Permite ao professor cobrar o aluno. |
-| **Professor oculta uma fase ou questão:** | O total de questões ativas é recalculado instantaneamente. Questões ocultas não entram na contagem de progresso dos alunos. |
+| **Professor oculta uma fase ou questão:** | O total de questões ativas é recalculado instantaneamente. Fases e questões ocultas não entram na contagem de progresso, `totalErros`, `ultimaAtividade` nem no KPI `naoIniciadosTotal` (tanto na listagem geral quanto no Raio-X), preservando as submissões históricas no banco caso voltem a ficar visíveis. |
 | **Queda de conexão ao submeter erro:** | O hook `saveUserSubmissionApi` captura a falha silenciosamente sem interromper o quiz do aluno (continua permitindo tentar novamente). |
 | **Turma com dezenas de estudantes:** | A interface inclui paginação ou virtualização leve com busca/ordenação instantânea no client-side. |
 
