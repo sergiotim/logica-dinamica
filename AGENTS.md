@@ -49,11 +49,21 @@ A plataforma opera em dois modos distintos por rota:
 
 ```
 forms/
-├── docs/                        # Documentação técnica e especificações do produto
-│   ├── brand-kit.md             # Guia de marca, cores, tipografia e tom de voz
-│   ├── Estrutura das Questões (JSON).md  # Schema JSON dos 3 tipos de questão
-│   ├── regras-importacao-ia.md  # Diretrizes para importação de questões geradas por IA
-│   ├── persistencia-submissoes-e-progresso.md # Arquitetura de submissões, progresso e integridade por UUID
+├── docs/                        # Documentação técnica e especificações do produto (Docs-as-Code)
+│   ├── README.md                # Índice central da documentação
+│   ├── adr/                     # Architecture Decision Records (imutáveis)
+│   │   ├── adr-001-granular-sync-neon-adapter.md
+│   │   └── adr-002-granular-phase-structural-sync.md # [ADR-002] Sincronização Granular de Operações Estruturais de Fases (Issue #5)
+│   ├── rfcs/                    # Requests for Comments / Propostas arquiteturais
+│   │   └── rfc-001-resiliencia-sync-banco.md
+│   ├── reference/               # Referências técnicas, schemas JSON, brand kit e arquitetura
+│   │   ├── brand-kit.md         # Guia de marca, cores, tipografia e tom de voz
+│   │   ├── estrutura-questoes-json.md # Schema JSON dos tipos de questão
+│   │   ├── regras-importacao-ia.md    # Diretrizes para importação de questões geradas por IA
+│   │   └── persistencia-submissoes-e-progresso.md # Arquitetura de submissões, progresso e integridade por UUID
+│   ├── guides/                  # Guias operacionais e de UX/CI-CD
+│   │   ├── cicd-neon-prisma.md
+│   │   └── responsividade-mobile.md
 │   └── specs/                   # Especificações técnicas detalhadas
 │       ├── lobby-spec.md        # [SPEC-001] Especificação da tela de Lobby e sistema de fases
 │       ├── editor-spec.md       # [SPEC-002] Especificação do Editor de Conteúdo (Fases e Questões)
@@ -64,8 +74,7 @@ forms/
 │       ├── analytics-spec.md    # [SPEC-007] Dashboard de Análises do Professor (Analytics)
 │       ├── visibility-spec.md   # [SPEC-008] Visibilidade de Fases e Questões
 │       ├── content-analytics-spec.md # [SPEC-009] Analytics de Conteúdo, Dificuldade e Diagnóstico Pedagógico
-│       ├── analytics-pagination-spec.md # [SPEC-010] Otimização de Performance, Paginação e Lazy Loading no Analytics
-│       └── adr-002-granular-phase-structural-sync.md # [ADR-002] Sincronização Granular de Operações Estruturais de Fases (Issue #5)
+│       └── analytics-pagination-spec.md # [SPEC-010] Otimização de Performance, Paginação e Lazy Loading no Analytics
 ├── prisma/                      # Schema do Prisma ORM e migrações do PostgreSQL Neon
 │   └── schema.prisma            # Modelos User, Account, Session, Phase, Question, Submission
 ├── src/

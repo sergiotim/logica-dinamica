@@ -17,6 +17,11 @@ O formato baseia-se no padrão da indústria para registros de alterações (Kee
   - Helper RBAC centralizado `isTeacherRequest()` em `src/lib/apiAuth.ts`.
   - Resiliência no Modo Editor (`/editor`): bloqueio de ações estruturais e DnD durante hidratação inicial (`Sincronizando...`), serialização de operações em fases recém-criadas (`pendingCreatesRef`), cancelamento de `PATCH` pendente ao salvar questões via `PUT`, indicador de `Modo offline`, aviso no `onBlur` para título em branco e re-sincronização automática ao retomar foco da aba (`visibilitychange`/`focus`).
 
+### Modificado (Changed)
+- **Reorganização da Documentação (`docs/` - Docs-as-Code):**
+  - ADRs movidos para `docs/adr/`, RFCs para `docs/rfcs/` (substituindo `docs/issues/`), documentos de referência para `docs/reference/` e guias operacionais para `docs/guides/`.
+  - Criado o índice central `docs/README.md` e atualizados os caminhos em `README.md` e `AGENTS.md`.
+
 ### Removido (Removed)
 - **Fluxo Monolítico Destrutivo:** removidos `syncPhasesToDb` (`src/lib/db.ts`), `savePhasesApi` (`src/lib/api.ts`) e `persistState` (`src/app/editor/page.tsx`), eliminando `phase.deleteMany({ id: { notIn } })` e o risco de perda em cascata de fases/submissões em abas defasadas.
 
