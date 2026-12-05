@@ -23,7 +23,7 @@ A plataforma opera em dois modos distintos por rota:
 - **Modo Editor (`/editor`):** Painel administrativo para professores criarem, editarem, excluírem e reordenarem fases e questões (com drag-and-drop duplo, motor lógico para autogeração de tabelas-verdade, andaime pedagógico e guias com preview ao vivo), persistido em `localStorage`.
 
 ### Tech Stack Principal
-- **Framework:** Next.js 16.3.4 (App Router)
+- **Framework:** Next.js 16.4.6 (App Router)
 - **Biblioteca de UI:** React 19.2.8 & React DOM 19.2.8
 - **Linguagem:** TypeScript 5
 - **Estilização:** Tailwind CSS v4 (`@tailwindcss/postcss`)
@@ -49,11 +49,22 @@ A plataforma opera em dois modos distintos por rota:
 
 ```
 forms/
-├── docs/                        # Documentação técnica e especificações do produto
-│   ├── brand-kit.md             # Guia de marca, cores, tipografia e tom de voz
-│   ├── Estrutura das Questões (JSON).md  # Schema JSON dos 3 tipos de questão
-│   ├── regras-importacao-ia.md  # Diretrizes para importação de questões geradas por IA
-│   ├── persistencia-submissoes-e-progresso.md # Arquitetura de submissões, progresso e integridade por UUID
+├── docs/                        # Documentação técnica e especificações do produto (Docs-as-Code)
+│   ├── README.md                # Índice central da documentação
+│   ├── adr/                     # Architecture Decision Records (imutáveis)
+│   │   ├── adr-001-granular-sync-neon-adapter.md
+│   │   ├── adr-002-granular-phase-structural-sync.md # [ADR-002] Sincronização Granular de Operações Estruturais de Fases (Issue #5)
+│   │   └── adr-003-granular-question-sync.md         # [ADR-003] Sincronização Granular de Operações em Questões Individuais (Issue #6)
+│   ├── rfcs/                    # Requests for Comments / Propostas arquiteturais
+│   │   └── rfc-001-resiliencia-sync-banco.md
+│   ├── reference/               # Referências técnicas, schemas JSON, brand kit e arquitetura
+│   │   ├── brand-kit.md         # Guia de marca, cores, tipografia e tom de voz
+│   │   ├── estrutura-questoes-json.md # Schema JSON dos tipos de questão
+│   │   ├── regras-importacao-ia.md    # Diretrizes para importação de questões geradas por IA
+│   │   └── persistencia-submissoes-e-progresso.md # Arquitetura de submissões, progresso e integridade por UUID
+│   ├── guides/                  # Guias operacionais e de UX/CI-CD
+│   │   ├── cicd-neon-prisma.md
+│   │   └── responsividade-mobile.md
 │   └── specs/                   # Especificações técnicas detalhadas
 │       ├── lobby-spec.md        # [SPEC-001] Especificação da tela de Lobby e sistema de fases
 │       ├── editor-spec.md       # [SPEC-002] Especificação do Editor de Conteúdo (Fases e Questões)
@@ -75,6 +86,11 @@ forms/
 │   │   ├── submissionErrorTracking.test.tsx # Testes de integração de rastreio de erros e tentativas
 │   │   ├── Login.test.tsx       # Testes da página de login e redirecionamento NextAuth
 │   │   ├── apiPhases.test.ts    # Testes dos endpoints de API de fases (GET/POST)
+│   │   ├── apiPhaseId.test.ts   # Testes dos endpoints /api/phases/[id] (PATCH/DELETE)
+│   │   ├── apiPhaseStructural.test.ts # Testes dos endpoints /impact, /reorder e /import
+│   │   ├── apiQuestions.test.ts # Testes dos endpoints granulares de questões (POST/PATCH/GET impact/DELETE/reorder)
+│   │   ├── EditorPhaseSync.test.tsx # Testes de integração da sincronização granular de fases (Issue #5)
+│   │   ├── EditorQuestionSync.test.tsx # Testes de integração da sincronização granular de questões (Issue #6)
 │   │   ├── apiSubmissions.test.ts # Testes dos endpoints de API de submissões (GET/POST)
 │   │   └── proxy.test.ts        # Testes do proxy de proteção de rotas
 │   ├── app/                     # Next.js App Router
@@ -114,6 +130,7 @@ forms/
 │   │   └── questions.ts         # Banco estático inicial / fallback de seed (bancoDeQuestoes)
 │   ├── lib/                     # Camada lógica, utilitária e serviços
 │   │   ├── auth.ts              # Configuração e callbacks do NextAuth
+│   │   ├── apiAuth.ts           # Helper RBAC centralizado para Route Handlers de docentes
 │   │   ├── prisma.ts            # Instância singleton do PrismaClient
 │   │   ├── db.ts                # Camada de persistência relacional no Neon Postgres
 │   │   ├── api.ts               # Cliente fetch de integração para fases e submissões

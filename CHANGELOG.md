@@ -4,6 +4,45 @@ Este arquivo documenta todas as alterações notáveis, implementações de feat
 
 O formato baseia-se no padrão da indústria para registros de alterações (Keep a Changelog).
 
+## [Unreleased]
+
+### Adicionado (Added)
+- **Sincronização Granular de Operações em Questões Individuais (Issue #6 / ADR-003):**
+  - `POST /api/phases/[id]/questions` (`createQuestionInDb`): criação unitária de questão com cálculo de ordem via `_max.order + 1` (`201 Created`, `404` se fase inexistente, `409` em duplicidade).
+  - `PATCH /api/questions/[id]` (`updateQuestionInDb`): atualização exclusiva de conteúdo, enunciado, tópico e visibilidade (`oculta`) da questão alvo sem reescrever outras questões ou a fase pai.
+  - `GET /api/questions/[id]/impact` (`getQuestionDeletionImpact`): consulta Zero-DDL de submissões e alunos afetados antes da exclusão de uma questão, exibida no modal de confirmação da `QuestionList`.
+  - `DELETE /api/questions/[id]` (`deleteQuestionFromDb`): exclusão exclusiva por ID com compactação de `order` das irmãs posteriores na mesma fase.
+  - `PATCH /api/phases/[id]/questions/reorder` (`reorderQuestionsInDb`): reordenação por `{ orderedIds }` com *merge* seguro preservando questões criadas concorrentemente (`hasExternalChanges`) e 1 único `UPDATE` em lote via `$executeRaw`.
+  - Resiliência no Editor (`/editor`): bloqueio da `QuestionList` (`isStructuralDisabled`) durante hidratação inicial e importações, serialização de criações pendentes (`pendingCreatesRef` + `pendingQuestionCreatesRef`), rollback local em falhas de API e re-sync automático em `404` ou `hasExternalChanges === true`.
+- **Sincronização Granular de Operações Estruturais e Metadados de Fases (Issue #5 / ADR-002):**
+  - `POST /api/phases` (`createPhaseInDb`): criação unitária de fase com cálculo de ordem via `_max.order + 1` (`201 Created` / `409 Conflict`).
+  - `PATCH /api/phases/[id]` (`updatePhaseMetadataInDb`): atualização exclusiva de título, ícone e visibilidade (`:oculta`) sem reescrever questões, com debounce de 500 ms e *flush* no `onBlur` para o título.
+  - `GET /api/phases/[id]/impact` (`getPhaseDeletionImpact`): consulta Zero-DDL de submissões e alunos impactados antes da exclusão de uma fase, abrindo o modal somente após o carregamento do impacto.
+  - `DELETE /api/phases/[id]` (`deletePhaseFromDb`): exclusão exclusiva por ID com trava de última fase no servidor (`409 Conflict`) e compactação de `order`.
+  - `PATCH /api/phases/reorder` (`reorderPhasesInDb`): reordenação por `{ orderedIds }` com *merge* seguro preservando fases criadas concorrentemente (`hasExternalChanges`) e 1 único `UPDATE` em lote via `$executeRaw`.
+  - `POST /api/phases/import` (`importPhasesToDb`): importação em lote via `createMany` com validação de questões base, tratamento de duplicidade (`409`), *chunking* automático no cliente (`chunkPhasesForImport`), indicador de progresso e aviso detalhado em falha parcial de lotes.
+  - Helper RBAC centralizado `isTeacherRequest()` em `src/lib/apiAuth.ts`.
+  - Resiliência no Modo Editor (`/editor`): bloqueio de ações estruturais e DnD durante hidratação inicial (`Sincronizando...`), serialização de operações em fases recém-criadas (`pendingCreatesRef`), cancelamento de `PATCH` pendente ao salvar questões via `PUT`, indicador de `Modo offline`, aviso no `onBlur` para título em branco e re-sincronização automática ao retomar foco da aba (`visibilitychange`/`focus`).
+
+### Modificado (Changed)
+- **Reorganização da Documentação (`docs/` - Docs-as-Code):**
+  - ADRs movidos para `docs/adr/`, RFCs para `docs/rfcs/` (substituindo `docs/issues/`), documentos de referência para `docs/reference/` e guias operacionais para `docs/guides/`.
+  - Criado o índice central `docs/README.md` e atualizados os caminhos em `README.md` e `AGENTS.md`.
+
+### Removido (Removed)
+- **Sync Completo por Fase Ativa (`PUT /api/phases/[id]`):** removidos `syncSinglePhaseToDb` (`src/lib/db.ts`), `saveSinglePhaseApi` (`src/lib/api.ts`), `persistSinglePhase` (`src/app/editor/page.tsx`) e o handler `PUT /api/phases/[id]` (`src/app/api/phases/[id]/route.ts`), eliminando `question.deleteMany({ notIn })` e reescritas em lote de questões não modificadas.
+- **Fluxo Monolítico Destrutivo:** removidos `syncPhasesToDb` (`src/lib/db.ts`), `savePhasesApi` (`src/lib/api.ts`) e `persistState` (`src/app/editor/page.tsx`), eliminando `phase.deleteMany({ id: { notIn } })` e o risco de perda em cascata de fases/submissões em abas defasadas.
+
+### Corrigido (Fixed)
+- **Isolamento de Conteúdo Oculto no Analytics de Estudantes (Issue #10):**
+  - `getStudentAnalyticsOverview` e `getStudentDetailAnalytics` (`src/lib/analytics.ts`) agora filtram as submissões pelo conjunto de questões ativas (`!fase.oculta && !questao.oculta`) via helpers compartilhados (`filterActivePhasesWithQuestions` e `buildStudentMetricItem`), evitando que erros e datas de atividade de fases/questões ocultas inflam `totalErros`, `ultimaAtividade` (inclusive no cabeçalho do Raio-X) e distorçam o KPI `naoIniciadosTotal`, sem remover registros históricos de `Submission` no PostgreSQL.
+- **Falso Positivo na Importação:** `handleImportPackage` agora exibe toast de sucesso apenas após confirmação `201 Created` de todos os lotes no banco.
+- **Colisão de `order` após exclusões:** `syncSinglePhaseToDb` passou a usar `aggregate({ _max: { order: true } })` em vez de `count()`.
+
+### Testes (Tests)
+- Suíte atualizada com 4 novos testes de regressão em `src/lib/__tests__/studentAnalytics.test.ts` cobrindo isolamento de fases/questões ocultas na visão de Estudantes e no Raio-X (Issue #10).
+- Suíte expandida para **34 suítes / 434 testes** com cobertura TDD completa para fases e questões (`db.test.ts`, `dbQuestions.test.ts`, `exportImport.test.ts`, `apiPhases.test.ts`, `apiPhaseId.test.ts`, `apiPhaseStructural.test.ts`, `apiQuestions.test.ts`, `EditorPhaseSync.test.tsx` e `EditorQuestionSync.test.tsx`).
+
 ## [2.9.0] - 2026-09-21 (Analytics Centrado no Estudante e Rastreio de Repetições/Erros - SPEC-007)
 
 ### Adicionado (Added)

@@ -150,16 +150,13 @@ npm test
 
 ```
 forms/
-├── docs/                        # Documentação técnica e especificações
-│   ├── brand-kit.md             # Guia de marca, cores, tipografia e tom de voz
-│   ├── Estrutura das Questões (JSON).md # Schema JSON dos tipos de questões
-│   └── specs/                   # Especificações de produto detalhadas
-│       ├── lobby-spec.md        # [SPEC-001] Especificação do Lobby de Fases
-│       ├── editor-spec.md       # [SPEC-002] Especificação do Editor de Conteúdo
-│       ├── parser-spec.md       # [SPEC-003] Especificação do Parser Lógico e Tabela-Verdade
-│       ├── formalizacao-spec.md # [SPEC-004] Motor de Validação e Criação de Formalização
-│       ├── analytics-spec.md    # [SPEC-007] Dashboard de Análises do Professor (Centrado no Aluno)
-│       └── visibility-spec.md   # [SPEC-008] Visibilidade de Fases e Questões
+├── docs/                        # Documentação técnica e especificações (Docs-as-Code)
+│   ├── README.md                # Índice central da documentação
+│   ├── adr/                     # Architecture Decision Records (ADRs)
+│   ├── rfcs/                    # Propostas técnicas (RFCs)
+│   ├── reference/               # Referências técnicas, schemas JSON e Brand Kit
+│   ├── guides/                  # Guias operacionais (CI/CD, responsividade)
+│   └── specs/                   # Especificações de produto detalhadas (SPEC-001..010)
 ├── src/
 │   ├── __tests__/               # Testes de integração (Lobby, Editor, StudentAnalytics)
 │   ├── app/                     # Next.js App Router (page.tsx, editor/page.tsx, editor/analytics/page.tsx)
@@ -179,12 +176,13 @@ forms/
 
 ## Documentação Complementar
 
-- [Brand Kit & Design System](docs/brand-kit.md)
+- [Índice Central da Documentação](docs/README.md)
+- [Brand Kit & Design System](docs/reference/brand-kit.md)
 - [[SPEC-001] Especificação do Lobby de Fases](docs/specs/lobby-spec.md)
 - [[SPEC-002] Especificação do Editor de Conteúdo](docs/specs/editor-spec.md)
 - [[SPEC-003] Especificação do Parser Lógico e Tabela-Verdade](docs/specs/parser-spec.md)
 - [[SPEC-004] Motor de Validação e Criação de Formalização](docs/specs/formalizacao-spec.md)
 - [[SPEC-007] Dashboard de Análises do Professor](docs/specs/analytics-spec.md)
 - [[SPEC-008] Visibilidade de Fases e Questões](docs/specs/visibility-spec.md)
-- [Estrutura de Dados das Questões (JSON)](docs/Estrutura%20das%20Quest%C3%B5es%20(JSON).md)
+- [Estrutura de Dados das Questões (JSON)](docs/reference/estrutura-questoes-json.md)
 - [Diretrizes de Agentes (AGENTS.md)](AGENTS.md)

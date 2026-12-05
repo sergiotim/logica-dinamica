@@ -112,8 +112,55 @@ export interface PhasePackageExport {
 
 export interface ImportPackageResult {
   state: EditorState;
+  importedPhases: Phase[];
   importedPhasesCount: number;
   importedQuestionsCount: number;
+}
+
+// --- Contratos de API Granular de Fases (Issue #5) ---
+
+export interface PhaseMetadataPayload {
+  id: string;
+  titulo: string;
+  icone: LucideIconName;
+  oculta?: boolean;
+}
+
+export interface PhaseDeletionImpact {
+  phaseId: string;
+  questionsCount: number;
+  submissionsCount: number;
+  studentsAffectedCount: number;
+}
+
+export interface ReorderPhasesResult {
+  orderedIds: string[];
+  hasExternalChanges: boolean;
+}
+
+export interface ImportPhasesResponse {
+  importedPhasesCount: number;
+  importedQuestionsCount: number;
+  phaseOrders: { id: string; order: number }[];
+}
+
+// --- Contratos de API Granular de Questões (Issue #6 / ADR-003) ---
+
+export interface CreateQuestionResult {
+  questionId: string;
+  phaseId: string;
+  order: number;
+}
+
+export interface QuestionDeletionImpact {
+  questionId: string;
+  submissionsCount: number;
+  studentsAffectedCount: number;
+}
+
+export interface ReorderQuestionsResult {
+  orderedIds: string[];
+  hasExternalChanges: boolean;
 }
 
 // --- Tipos de Analytics do Professor (SPEC-007) ---
