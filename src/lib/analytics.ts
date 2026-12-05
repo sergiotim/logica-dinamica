@@ -212,9 +212,8 @@ export async function getAnalyticsOverview(): Promise<GlobalAnalyticsData> {
  * Filtra fases ativas (sem sufixo `:oculta`) e suas respectivas questões ativas (`oculta !== true`).
  */
 function filterActivePhasesWithQuestions<
-  TQuestion extends { content?: unknown },
-  TPhase extends { icon: string | null; questions: TQuestion[] }
->(rawPhases: TPhase[]): (Omit<TPhase, 'questions'> & { questions: TQuestion[] })[] {
+  TPhase extends { icon: string | null; questions: { content?: unknown }[] }
+>(rawPhases: TPhase[]): TPhase[] {
   return rawPhases
     .filter((p) => {
       const [, flag] = (p.icon || '').split(':');
@@ -284,7 +283,7 @@ function buildStudentMetricItem(
   const questoesConcluidas = completedQuestionIds.size;
   const porcentagemConcluida =
     totalQuestoesAtivas > 0
-      ? Number(((questoesConcluidaRatio(questoesConcluidas, totalQuestoesAtivas)) * 100).toFixed(1))
+      ? Number(((questoesConcluidas / totalQuestoesAtivas) * 100).toFixed(1))
       : 0;
   const porcentagemRestante =
     totalQuestoesAtivas > 0
@@ -358,10 +357,6 @@ function buildStudentMetricItem(
     ultimaAtividade,
     fases,
   };
-}
-
-function questoesConcluidaRatio(completed: number, total: number): number {
-  return total > 0 ? completed / total : 0;
 }
 
 /**
