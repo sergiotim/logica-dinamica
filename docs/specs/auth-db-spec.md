@@ -54,7 +54,7 @@ O sistema define duas roles no enum do Prisma: `STUDENT` e `TEACHER`.
 - **Mecanismo de Atribuição no Login:** No callback `signIn` e `session` do NextAuth, se o e-mail do usuário constar na lista configurada, a role é imediatamente promovida para `TEACHER` no banco de dados e refletida no token de sessão.
 - **Permissões:**
   - Acesso total ao Modo Editor (`/editor`).
-  - Criar, editar, reordenar, importar e excluir fases e questões com persistência remota granular no Neon DB via `/api/phases/*` (`POST /api/phases`, `PATCH /api/phases/[id]`, `GET /api/phases/[id]/impact`, `DELETE /api/phases/[id]`, `PATCH /api/phases/reorder`, `POST /api/phases/import` e `PUT /api/phases/[id]`).
+  - Criar, editar, reordenar, importar e excluir fases e questões com persistência remota granular no Neon DB via `/api/phases/*` (`POST /api/phases`, `PATCH /api/phases/[id]`, `GET /api/phases/[id]/impact`, `DELETE /api/phases/[id]`, `PATCH /api/phases/reorder`, `POST /api/phases/import`) e `/api/questions/*` (`POST /api/phases/[id]/questions`, `PATCH /api/questions/[id]`, `GET /api/questions/[id]/impact`, `DELETE /api/questions/[id]`, `PATCH /api/phases/[id]/questions/reorder`).
   - Exportar fases individuais ou todas as fases em pacote JSON único ("Exportar Tudo").
   - Importar pacotes JSON com sincronização atômica imediata para o banco de dados.
 
@@ -215,9 +215,21 @@ model Submission {
 - **`POST /api/phases/import`:**
   - Exclusivo para docentes (`role: TEACHER`).
   - Recebe `{ phases: Phase[] }` contendo apenas as fases recém-importadas e persiste em lote via `createMany` (`importPhasesToDb`), sem apagar fases existentes.
-- **`PUT /api/phases/[id]`:**
+- **`POST /api/phases/[id]/questions`:**
   - Exclusivo para docentes (`role: TEACHER`).
-  - Recebe os dados de uma única fase ativa (`{ phase: Phase }`) e sincroniza atomicamente a fase e suas questões associadas via `syncSinglePhaseToDb` (operações de questões até a Issue #6).
+  - Cria 1 única questão na fase `id` ao final da ordem (`_max.order + 1`) via `createQuestionInDb`, retornando `201 Created`.
+- **`PATCH /api/questions/[id]`:**
+  - Exclusivo para docentes (`role: TEACHER`).
+  - Atualiza apenas `type`, `topic`, `enunciado` e `content` (incluindo `oculta`) da questão alvo via `updateQuestionInDb`, sem reescrever outras questões ou a fase.
+- **`GET /api/questions/[id]/impact`:**
+  - Exclusivo para docentes (`role: TEACHER`).
+  - Retorna contagens de submissões e alunos afetados antes da exclusão explícita da questão (`getQuestionDeletionImpact`).
+- **`DELETE /api/questions/[id]`:**
+  - Exclusivo para docentes (`role: TEACHER`).
+  - Exclui exclusivamente a questão alvo via `deleteQuestionFromDb` e compacta a ordem das irmãs posteriores na fase.
+- **`PATCH /api/phases/[id]/questions/reorder`:**
+  - Exclusivo para docentes (`role: TEACHER`).
+  - Recebe `{ orderedIds: string[] }`, aplica *merge* seguro preservando questões criadas externamente (`hasExternalChanges`) e atualiza somente `order` em lote via `reorderQuestionsInDb`.
 
 ### 6.2. Driver de Conexão Neon Serverless (@prisma/adapter-neon)
 - O Prisma Client utiliza o `@prisma/adapter-neon` em conjunto com `@neondatabase/serverless` e `ws`.

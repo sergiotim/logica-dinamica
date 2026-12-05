@@ -65,7 +65,8 @@ forms/
 │       ├── visibility-spec.md   # [SPEC-008] Visibilidade de Fases e Questões
 │       ├── content-analytics-spec.md # [SPEC-009] Analytics de Conteúdo, Dificuldade e Diagnóstico Pedagógico
 │       ├── analytics-pagination-spec.md # [SPEC-010] Otimização de Performance, Paginação e Lazy Loading no Analytics
-│       └── adr-002-granular-phase-structural-sync.md # [ADR-002] Sincronização Granular de Operações Estruturais de Fases (Issue #5)
+│       ├── adr-002-granular-phase-structural-sync.md # [ADR-002] Sincronização Granular de Operações Estruturais de Fases (Issue #5)
+│       └── adr-003-granular-question-sync.md         # [ADR-003] Sincronização Granular de Operações em Questões Individuais (Issue #6)
 ├── prisma/                      # Schema do Prisma ORM e migrações do PostgreSQL Neon
 │   └── schema.prisma            # Modelos User, Account, Session, Phase, Question, Submission
 ├── src/
@@ -76,9 +77,11 @@ forms/
 │   │   ├── submissionErrorTracking.test.tsx # Testes de integração de rastreio de erros e tentativas
 │   │   ├── Login.test.tsx       # Testes da página de login e redirecionamento NextAuth
 │   │   ├── apiPhases.test.ts    # Testes dos endpoints de API de fases (GET/POST)
-│   │   ├── apiPhaseId.test.ts   # Testes dos endpoints /api/phases/[id] (PUT/PATCH/DELETE)
+│   │   ├── apiPhaseId.test.ts   # Testes dos endpoints /api/phases/[id] (PATCH/DELETE)
 │   │   ├── apiPhaseStructural.test.ts # Testes dos endpoints /impact, /reorder e /import
+│   │   ├── apiQuestions.test.ts # Testes dos endpoints granulares de questões (POST/PATCH/GET impact/DELETE/reorder)
 │   │   ├── EditorPhaseSync.test.tsx # Testes de integração da sincronização granular de fases (Issue #5)
+│   │   ├── EditorQuestionSync.test.tsx # Testes de integração da sincronização granular de questões (Issue #6)
 │   │   ├── apiSubmissions.test.ts # Testes dos endpoints de API de submissões (GET/POST)
 │   │   └── proxy.test.ts        # Testes do proxy de proteção de rotas
 │   ├── app/                     # Next.js App Router
