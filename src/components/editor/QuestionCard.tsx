@@ -1,7 +1,7 @@
 import React from 'react';
 import { Question } from '@/types';
 import { Button } from '@/components/ui/Button';
-import { Pencil, Trash2, GripVertical, Eye, EyeOff } from 'lucide-react';
+import { Pencil, Trash2, GripVertical, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 
@@ -11,6 +11,8 @@ interface QuestionCardProps {
   onEdit: (question: Question) => void;
   onToggleVisibility?: () => void;
   onDelete: (questionId: string) => void;
+  isStructuralDisabled?: boolean;
+  isDeletingImpactLoading?: boolean;
 }
 
 export const QuestionCard: React.FC<QuestionCardProps> = ({
@@ -19,6 +21,8 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
   onEdit,
   onToggleVisibility,
   onDelete,
+  isStructuralDisabled = false,
+  isDeletingImpactLoading = false,
 }) => {
   const {
     attributes,
@@ -27,7 +31,7 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id: question.id });
+  } = useSortable({ id: question.id, disabled: isStructuralDisabled });
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
@@ -65,7 +69,11 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
         <div
           {...attributes}
           {...listeners}
-          className="touch-none cursor-grab active:cursor-grabbing p-1 text-text-muted/60 hover:text-white rounded transition-colors shrink-0 pt-1"
+          className={`touch-none p-1 text-text-muted/60 rounded transition-colors shrink-0 pt-1 ${
+            isStructuralDisabled
+              ? 'opacity-40 cursor-not-allowed'
+              : 'cursor-grab active:cursor-grabbing hover:text-white'
+          }`}
           title="Arraste para reordenar a questão"
           aria-label={`Reordenar questão ${index + 1}`}
         >
@@ -98,7 +106,8 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
             type="button"
             variant="outline"
             onClick={onToggleVisibility}
-            className="text-xs px-3 py-1.5 flex items-center gap-1.5 border-border-subtle text-text-muted hover:text-white"
+            disabled={isStructuralDisabled || isDeletingImpactLoading}
+            className="text-xs px-3 py-1.5 flex items-center gap-1.5 border-border-subtle text-text-muted hover:text-white disabled:opacity-40 disabled:cursor-not-allowed"
             title={question.oculta ? 'Mostrar questão' : 'Ocultar questão'}
             aria-label="Alternar visibilidade"
           >
@@ -109,7 +118,8 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
           type="button"
           variant="outline"
           onClick={() => onEdit(question)}
-          className="text-xs px-3 py-1.5 flex items-center gap-1.5"
+          disabled={isStructuralDisabled || isDeletingImpactLoading}
+          className="text-xs px-3 py-1.5 flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
         >
           <Pencil size={14} /> Editar
         </Button>
@@ -117,9 +127,18 @@ export const QuestionCard: React.FC<QuestionCardProps> = ({
           type="button"
           variant="outline"
           onClick={() => onDelete(question.id)}
-          className="text-xs px-3 py-1.5 border-border-subtle hover:border-error hover:text-error text-text-muted transition-colors flex items-center gap-1.5"
+          disabled={isStructuralDisabled || isDeletingImpactLoading}
+          className="text-xs px-3 py-1.5 border-border-subtle hover:border-error hover:text-error text-text-muted transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          <Trash2 size={14} /> Excluir
+          {isDeletingImpactLoading ? (
+            <>
+              <Loader2 size={14} className="animate-spin" /> Verificando...
+            </>
+          ) : (
+            <>
+              <Trash2 size={14} /> Excluir
+            </>
+          )}
         </Button>
       </div>
     </div>

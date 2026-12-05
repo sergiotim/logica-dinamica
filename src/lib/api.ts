@@ -1,9 +1,13 @@
 import type {
   Phase,
+  Question,
   PhaseMetadataPayload,
   PhaseDeletionImpact,
   ReorderPhasesResult,
   ImportPhasesResponse,
+  CreateQuestionResult,
+  QuestionDeletionImpact,
+  ReorderQuestionsResult,
 } from '@/types';
 
 /**
@@ -133,18 +137,81 @@ export async function importPhasesApi(phases: Phase[]): Promise<ImportPhasesResp
 }
 
 /**
- * Envia e sincroniza uma única fase ativa e suas questões para o Neon PostgreSQL via PUT /api/phases/[id].
- * Usado para operações de questões até a Issue #6.
+ * Cria uma única questão dentro de uma fase via POST /api/phases/[id]/questions.
  */
-export async function saveSinglePhaseApi(phase: Phase): Promise<void> {
-  const res = await fetch(`/api/phases/${phase.id}`, {
-    method: 'PUT',
+export async function createQuestionApi(
+  phaseId: string,
+  question: Question
+): Promise<CreateQuestionResult> {
+  const res = await fetch(`/api/phases/${phaseId}/questions`, {
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phase }),
+    body: JSON.stringify({ question }),
+  });
+  return parseApiResponse<CreateQuestionResult>(
+    res,
+    'Falha ao criar questão no banco de dados'
+  );
+}
+
+/**
+ * Atualiza exclusivamente uma questão existente via PATCH /api/questions/[id].
+ */
+export async function updateQuestionApi(question: Question): Promise<void> {
+  const res = await fetch(`/api/questions/${question.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
   });
   await parseApiResponse<{ success: boolean }>(
     res,
-    'Falha ao salvar fase no banco de dados'
+    'Falha ao atualizar questão no banco de dados'
+  );
+}
+
+/**
+ * Consulta o impacto (submissões e alunos afetados) antes de excluir uma questão.
+ */
+export async function fetchQuestionImpactApi(
+  questionId: string
+): Promise<QuestionDeletionImpact> {
+  const res = await fetch(`/api/questions/${questionId}/impact`, { cache: 'no-store' });
+  return parseApiResponse<QuestionDeletionImpact>(
+    res,
+    'Falha ao verificar impacto de exclusão da questão'
+  );
+}
+
+/**
+ * Exclui exclusivamente a questão informada via DELETE /api/questions/[id].
+ */
+export async function deleteQuestionApi(
+  questionId: string
+): Promise<{ deletedId: string; phaseId: string }> {
+  const res = await fetch(`/api/questions/${questionId}`, {
+    method: 'DELETE',
+  });
+  return parseApiResponse<{ deletedId: string; phaseId: string }>(
+    res,
+    'Falha ao excluir questão no banco de dados'
+  );
+}
+
+/**
+ * Reordena questões de uma fase enviando apenas o array de IDs via PATCH /api/phases/[id]/questions/reorder.
+ */
+export async function reorderQuestionsApi(
+  phaseId: string,
+  orderedIds: string[]
+): Promise<ReorderQuestionsResult> {
+  const res = await fetch(`/api/phases/${phaseId}/questions/reorder`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderedIds }),
+  });
+  return parseApiResponse<ReorderQuestionsResult>(
+    res,
+    'Falha ao reordenar questões no banco de dados'
   );
 }
 

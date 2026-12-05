@@ -28,7 +28,11 @@ import {
   deletePhaseApi,
   reorderPhasesApi,
   importPhasesApi,
-  saveSinglePhaseApi,
+  createQuestionApi,
+  updateQuestionApi,
+  fetchQuestionImpactApi,
+  deleteQuestionApi,
+  reorderQuestionsApi,
 } from '@/lib/api';
 
 type SyncStatus = 'hydrating' | 'synced' | 'offline';
@@ -70,6 +74,7 @@ export default function EditorPage() {
     timer: ReturnType<typeof setTimeout>;
   } | null>(null);
   const pendingCreatesRef = useRef<Map<string, Promise<boolean>>>(new Map());
+  const pendingQuestionCreatesRef = useRef<Map<string, Promise<boolean>>>(new Map());
 
   useEffect(() => {
     editorStateRef.current = editorState;
@@ -220,6 +225,31 @@ export default function EditorPage() {
     return pendingCreate;
   }, []);
 
+  const waitForPendingQuestionCreate = useCallback(async (questionId: string): Promise<boolean> => {
+    const pendingCreate = pendingQuestionCreatesRef.current.get(questionId);
+    if (!pendingCreate) return true;
+    return pendingCreate;
+  }, []);
+
+  const rollbackEditorState = useCallback((previousState: EditorState) => {
+    editorStateRef.current = previousState;
+    setEditorState(previousState);
+    saveEditorState(previousState);
+  }, []);
+
+  const resyncFromServerOnNotFound = useCallback(
+    async (fallbackState: EditorState, warningMessage: string) => {
+      try {
+        const freshPhases = await fetchPhasesApi();
+        applyServerPhases(freshPhases, fallbackState);
+      } catch {
+        rollbackEditorState(fallbackState);
+      }
+      setFeedback({ type: 'warning', message: warningMessage });
+    },
+    [applyServerPhases, rollbackEditorState]
+  );
+
   const sendMetadataToServer = useCallback(
     async (payload: PhaseMetadataPayload) => {
       if (syncStatusRef.current === 'offline') return;
@@ -285,38 +315,6 @@ export default function EditorPage() {
       flushPendingMetadata();
     };
   }, [flushPendingMetadata]);
-
-  const persistSinglePhase = async (updatedState: EditorState, phase: Phase) => {
-    if (pendingMetadataRef.current?.phase.id === phase.id) {
-      clearTimeout(pendingMetadataRef.current.timer);
-      pendingMetadataRef.current = null;
-    }
-
-    editorStateRef.current = updatedState;
-    setEditorState(updatedState);
-    saveEditorState(updatedState);
-    if (syncStatusRef.current === 'offline') return;
-
-    const createdOk = await waitForPendingCreate(phase.id);
-    if (!createdOk || !editorStateRef.current?.phases.some((p) => p.id === phase.id)) {
-      return;
-    }
-
-    try {
-      setIsSaving(true);
-      await saveSinglePhaseApi(phase);
-      lastSyncAtRef.current = Date.now();
-    } catch (err: unknown) {
-      console.error('Erro ao persistir fase no banco:', err);
-      const msg = err instanceof Error ? err.message : '';
-      setFeedback({
-        type: 'warning',
-        message: 'Alteração salva localmente, mas houve erro ao sincronizar com o banco: ' + msg,
-      });
-    } finally {
-      setIsSaving(false);
-    }
-  };
 
   const handleSelectPhase = (phaseId: string) => {
     if (pendingMetadataRef.current && pendingMetadataRef.current.phase.id !== phaseId) {
@@ -506,43 +504,131 @@ export default function EditorPage() {
     return fetchPhaseImpactApi(phaseId);
   }, []);
 
+  const handleRequestQuestionImpact = useCallback(async (questionId: string) => {
+    if (syncStatusRef.current === 'offline') {
+      return null;
+    }
+    return fetchQuestionImpactApi(questionId);
+  }, []);
+
   const handleModalVisibilityChange = useCallback((isOpen: boolean) => {
     hasOpenModalRef.current = isOpen;
   }, []);
 
   const handleSaveQuestion = async (phaseId: string, question: Question) => {
-    const current = editorStateRef.current;
-    if (!current) return;
-    const phase = current.phases.find((p) => p.id === phaseId);
+    const previousState = editorStateRef.current;
+    if (!previousState) return;
+    const phase = previousState.phases.find((p) => p.id === phaseId);
     if (!phase) return;
 
     const exists = phase.questoes.some((q) => q.id === question.id);
-    let updatedState: EditorState;
+    const updatedState: EditorState = exists
+      ? updateQuestion(previousState, phaseId, question)
+      : {
+          ...previousState,
+          phases: previousState.phases.map((p) =>
+            p.id === phaseId ? { ...p, questoes: [...p.questoes, question] } : p
+          ),
+        };
 
-    if (exists) {
-      updatedState = updateQuestion(current, phaseId, question);
-    } else {
-      updatedState = {
-        ...current,
-        phases: current.phases.map((p) =>
-          p.id === phaseId ? { ...p, questoes: [...p.questoes, question] } : p
-        ),
-      };
+    editorStateRef.current = updatedState;
+    setEditorState(updatedState);
+    saveEditorState(updatedState);
+
+    if (syncStatusRef.current === 'offline') return;
+
+    if (!exists) {
+      const createPromise = (async (): Promise<boolean> => {
+        const phaseCreatedOk = await waitForPendingCreate(phaseId);
+        if (!phaseCreatedOk || !editorStateRef.current?.phases.some((p) => p.id === phaseId)) {
+          return false;
+        }
+
+        try {
+          setIsSaving(true);
+          await createQuestionApi(phaseId, question);
+          lastSyncAtRef.current = Date.now();
+          return true;
+        } catch (err: unknown) {
+          if (err instanceof ApiError && err.status === 404) {
+            await resyncFromServerOnNotFound(
+              previousState,
+              'Esta fase foi excluída em outra sessão. A lista foi atualizada.'
+            );
+          } else {
+            const latestState = editorStateRef.current;
+            if (latestState) {
+              rollbackEditorState(deleteQuestion(latestState, phaseId, question.id));
+            }
+            const msg = err instanceof Error ? err.message : 'Erro ao criar questão no banco.';
+            setFeedback({ type: 'error', message: msg });
+          }
+          return false;
+        } finally {
+          pendingQuestionCreatesRef.current.delete(question.id);
+          setIsSaving(false);
+        }
+      })();
+
+      pendingQuestionCreatesRef.current.set(question.id, createPromise);
+      await createPromise;
+      return;
     }
 
-    const updatedPhase = updatedState.phases.find((p) => p.id === phaseId);
-    if (updatedPhase) {
-      await persistSinglePhase(updatedState, updatedPhase);
+    const questionCreatedOk = await waitForPendingQuestionCreate(question.id);
+    if (!questionCreatedOk) return;
+
+    try {
+      setIsSaving(true);
+      await updateQuestionApi(question);
+      lastSyncAtRef.current = Date.now();
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 404) {
+        await resyncFromServerOnNotFound(
+          previousState,
+          'Esta questão foi excluída em outra sessão. A lista foi atualizada.'
+        );
+      } else {
+        rollbackEditorState(previousState);
+        const msg = err instanceof Error ? err.message : 'Erro ao atualizar questão no banco.';
+        setFeedback({ type: 'error', message: msg });
+      }
+    } finally {
+      setIsSaving(false);
     }
   };
 
   const handleDeleteQuestion = async (phaseId: string, questionId: string) => {
-    const current = editorStateRef.current;
-    if (!current) return;
-    const updatedState = deleteQuestion(current, phaseId, questionId);
-    const updatedPhase = updatedState.phases.find((p) => p.id === phaseId);
-    if (updatedPhase) {
-      await persistSinglePhase(updatedState, updatedPhase);
+    const previousState = editorStateRef.current;
+    if (!previousState) return;
+
+    const updatedState = deleteQuestion(previousState, phaseId, questionId);
+    editorStateRef.current = updatedState;
+    setEditorState(updatedState);
+    saveEditorState(updatedState);
+
+    if (syncStatusRef.current === 'offline') return;
+
+    const questionCreatedOk = await waitForPendingQuestionCreate(questionId);
+    if (!questionCreatedOk) return;
+
+    try {
+      setIsSaving(true);
+      await deleteQuestionApi(questionId);
+      lastSyncAtRef.current = Date.now();
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 404) {
+        await resyncFromServerOnNotFound(
+          previousState,
+          'Esta questão já foi excluída em outra sessão. A lista foi atualizada.'
+        );
+      } else {
+        rollbackEditorState(previousState);
+        const msg = err instanceof Error ? err.message : 'Erro ao excluir questão no banco.';
+        setFeedback({ type: 'error', message: msg });
+      }
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -581,12 +667,54 @@ export default function EditorPage() {
   };
 
   const handleReorderQuestions = async (phaseId: string, oldIndex: number, newIndex: number) => {
-    const current = editorStateRef.current;
-    if (!current) return;
-    const updatedState = reorderQuestions(current, phaseId, oldIndex, newIndex);
+    const previousState = editorStateRef.current;
+    if (!previousState) return;
+
+    const updatedState = reorderQuestions(previousState, phaseId, oldIndex, newIndex);
     const updatedPhase = updatedState.phases.find((p) => p.id === phaseId);
-    if (updatedPhase) {
-      await persistSinglePhase(updatedState, updatedPhase);
+    if (!updatedPhase) return;
+
+    editorStateRef.current = updatedState;
+    setEditorState(updatedState);
+    saveEditorState(updatedState);
+
+    if (syncStatusRef.current === 'offline') return;
+
+    const phaseCreatedOk = await waitForPendingCreate(phaseId);
+    if (!phaseCreatedOk) return;
+
+    await Promise.all(
+      updatedPhase.questoes.map((q) => waitForPendingQuestionCreate(q.id))
+    );
+
+    try {
+      setIsSaving(true);
+      const res = await reorderQuestionsApi(
+        phaseId,
+        updatedPhase.questoes.map((q) => q.id)
+      );
+      lastSyncAtRef.current = Date.now();
+      if (res.hasExternalChanges) {
+        const freshPhases = await fetchPhasesApi();
+        applyServerPhases(freshPhases, updatedState);
+        setFeedback({
+          type: 'success',
+          message: 'Ordem salva e questões sincronizadas com alterações recentes de outro professor.',
+        });
+      }
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 404) {
+        await resyncFromServerOnNotFound(
+          previousState,
+          'Esta fase foi excluída em outra sessão. A lista foi atualizada.'
+        );
+      } else {
+        rollbackEditorState(previousState);
+        const msg = err instanceof Error ? err.message : 'Erro ao reordenar questões no banco.';
+        setFeedback({ type: 'error', message: msg });
+      }
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -819,6 +947,7 @@ export default function EditorPage() {
         onRequestPhaseImpact={syncStatus !== 'offline' ? handleRequestPhaseImpact : undefined}
         onSaveQuestion={handleSaveQuestion}
         onDeleteQuestion={handleDeleteQuestion}
+        onRequestQuestionImpact={syncStatus !== 'offline' ? handleRequestQuestionImpact : undefined}
         onReorderPhases={handleReorderPhases}
         onReorderQuestions={handleReorderQuestions}
         onImportPackage={handleImportPackage}

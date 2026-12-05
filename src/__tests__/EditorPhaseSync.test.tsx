@@ -204,6 +204,15 @@ jest.mock('@/lib/prisma', () => {
         dbState.queryLog.push({ model: 'question', action: 'upsert' });
         return {};
       }),
+      update: jest.fn(async (args: { where: { id: string }; data: Partial<DbQuestionRow> }) => {
+        const existing = dbState.questions.get(args.where.id);
+        if (!existing) {
+          throw Object.assign(new Error('Record to update not found'), { code: 'P2025' });
+        }
+        const next = { ...existing, ...args.data };
+        dbState.questions.set(args.where.id, next);
+        return next;
+      }),
     },
     submission: {
       count: jest.fn(async (args?: { where?: { question?: { phaseId?: string } } }) => {
@@ -285,7 +294,8 @@ jest.mock('@/lib/storage', () => {
 
 import EditorPage from '@/app/editor/page';
 import { GET as getPhasesRoute, POST as postPhasesRoute } from '@/app/api/phases/route';
-import { PUT as putPhaseRoute, PATCH as patchPhaseRoute, DELETE as deletePhaseRoute } from '@/app/api/phases/[id]/route';
+import { PATCH as patchPhaseRoute, DELETE as deletePhaseRoute } from '@/app/api/phases/[id]/route';
+import { PATCH as patchQuestionRoute } from '@/app/api/questions/[id]/route';
 import { GET as getPhaseImpactRoute } from '@/app/api/phases/[id]/impact/route';
 import { PATCH as patchReorderRoute } from '@/app/api/phases/reorder/route';
 import { POST as postImportRoute } from '@/app/api/phases/import/route';
@@ -420,9 +430,15 @@ function setupFetchBridge() {
       const id = phaseIdMatch[1];
       const req = { json: async () => bodyJson } as unknown as Request;
       const ctx = { params: Promise.resolve({ id }) };
-      if (method === 'PUT') return (await putPhaseRoute(req, ctx)) as unknown as Response;
       if (method === 'PATCH') return (await patchPhaseRoute(req, ctx)) as unknown as Response;
       if (method === 'DELETE') return (await deletePhaseRoute(req, ctx)) as unknown as Response;
+    }
+
+    const questionIdMatch = url.match(/^\/api\/questions\/([^/]+)$/);
+    if (questionIdMatch && method === 'PATCH') {
+      const id = questionIdMatch[1];
+      const req = { json: async () => bodyJson } as unknown as Request;
+      return (await patchQuestionRoute(req, { params: Promise.resolve({ id }) })) as unknown as Response;
     }
 
     throw new Error(`Rota não tratada no bridge: ${method} ${url}`);
@@ -1050,7 +1066,7 @@ describe('[Issue #5 — Solução C] Sincronização Granular de Fases no Modo E
     expect(createdDbPhase?.icon).toBe('Network:oculta');
   });
 
-  it('Test 10 (Bug 3 — PUT cancela PATCH debounced pendente): reordenar/editar questão não dispara PATCH redundante após PUT', async () => {
+  it('Test 10 (Bug 3 — Independência entre questão e metadados de fase): visibilidade de questão usa PATCH /api/questions/[id] sem cancelar PATCH debounced de título da fase', async () => {
     const phases = buildCurriculum(1, 2);
     seedDbWithPhases(phases);
     (loadEditorState as jest.Mock).mockReturnValue({
@@ -1069,10 +1085,10 @@ describe('[Issue #5 — Solução C] Sincronização Granular de Fases no Modo E
 
     jest.useFakeTimers();
     act(() => {
-      fireEvent.change(titleInput, { target: { value: 'Módulo 1 Via PUT' } });
+      fireEvent.change(titleInput, { target: { value: 'Módulo 1 Independente' } });
     });
 
-    // Antes do debounce de 500ms vencer, altera visibilidade de uma questão (dispara PUT /api/phases/phase-1)
+    // Antes do debounce de 500ms vencer, altera visibilidade de uma questão (dispara PATCH /api/questions/[id])
     fireEvent.click(screen.getAllByTitle(/Ocultar questão/i)[0]);
 
     act(() => {
@@ -1081,11 +1097,12 @@ describe('[Issue #5 — Solução C] Sincronização Granular de Fases no Modo E
     jest.useRealTimers();
 
     await waitFor(() => {
-      expect(capturedRequests.filter((r) => r.method === 'PUT' && r.url === '/api/phases/phase-1')).toHaveLength(1);
+      expect(capturedRequests.some((r) => r.method === 'PATCH' && r.url === '/api/questions/p1-q1')).toBe(true);
+      expect(capturedRequests.some((r) => r.method === 'PATCH' && r.url === '/api/phases/phase-1')).toBe(true);
     });
 
-    expect(capturedRequests.filter((r) => r.method === 'PATCH')).toHaveLength(0);
-    expect(dbState.phases.get('phase-1')?.title).toBe('Módulo 1 Via PUT');
+    expect(capturedRequests.some((r) => r.method === 'PUT')).toBe(false);
+    expect(dbState.phases.get('phase-1')?.title).toBe('Módulo 1 Independente');
   });
 
   it('Test 11 (Bug 4 — Falha parcial na importação multi-lote): informa quantas fases já foram salvas antes da falha', async () => {
