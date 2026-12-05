@@ -53,7 +53,8 @@ forms/
 │   ├── README.md                # Índice central da documentação
 │   ├── adr/                     # Architecture Decision Records (imutáveis)
 │   │   ├── adr-001-granular-sync-neon-adapter.md
-│   │   └── adr-002-granular-phase-structural-sync.md # [ADR-002] Sincronização Granular de Operações Estruturais de Fases (Issue #5)
+│   │   ├── adr-002-granular-phase-structural-sync.md # [ADR-002] Sincronização Granular de Operações Estruturais de Fases (Issue #5)
+│   │   └── adr-003-granular-question-sync.md         # [ADR-003] Sincronização Granular de Operações em Questões Individuais (Issue #6)
 │   ├── rfcs/                    # Requests for Comments / Propostas arquiteturais
 │   │   └── rfc-001-resiliencia-sync-banco.md
 │   ├── reference/               # Referências técnicas, schemas JSON, brand kit e arquitetura
@@ -85,9 +86,11 @@ forms/
 │   │   ├── submissionErrorTracking.test.tsx # Testes de integração de rastreio de erros e tentativas
 │   │   ├── Login.test.tsx       # Testes da página de login e redirecionamento NextAuth
 │   │   ├── apiPhases.test.ts    # Testes dos endpoints de API de fases (GET/POST)
-│   │   ├── apiPhaseId.test.ts   # Testes dos endpoints /api/phases/[id] (PUT/PATCH/DELETE)
+│   │   ├── apiPhaseId.test.ts   # Testes dos endpoints /api/phases/[id] (PATCH/DELETE)
 │   │   ├── apiPhaseStructural.test.ts # Testes dos endpoints /impact, /reorder e /import
+│   │   ├── apiQuestions.test.ts # Testes dos endpoints granulares de questões (POST/PATCH/GET impact/DELETE/reorder)
 │   │   ├── EditorPhaseSync.test.tsx # Testes de integração da sincronização granular de fases (Issue #5)
+│   │   ├── EditorQuestionSync.test.tsx # Testes de integração da sincronização granular de questões (Issue #6)
 │   │   ├── apiSubmissions.test.ts # Testes dos endpoints de API de submissões (GET/POST)
 │   │   └── proxy.test.ts        # Testes do proxy de proteção de rotas
 │   ├── app/                     # Next.js App Router

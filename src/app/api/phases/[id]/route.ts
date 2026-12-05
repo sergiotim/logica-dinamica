@@ -1,53 +1,12 @@
 import { NextResponse } from 'next/server';
 import { isTeacherRequest } from '@/lib/apiAuth';
 import {
-  syncSinglePhaseToDb,
   updatePhaseMetadataInDb,
   deletePhaseFromDb,
   PhaseNotFoundError,
   LastPhaseDeletionError,
 } from '@/lib/db';
-import type { Phase, PhaseMetadataPayload } from '@/types';
-
-export async function PUT(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    if (!(await isTeacherRequest())) {
-      return NextResponse.json(
-        { error: 'Não autorizado. Apenas professores podem salvar alterações.' },
-        { status: 403 }
-      );
-    }
-
-    const body = await req.json();
-    const phase = body.phase as Phase;
-
-    if (!phase || !phase.id) {
-      return NextResponse.json(
-        { error: 'Dados da fase inválidos ou ausentes.' },
-        { status: 400 }
-      );
-    }
-
-    const { id } = await params;
-    if (id !== phase.id) {
-      return NextResponse.json(
-        { error: 'O identificador da rota não corresponde ao ID da fase.' },
-        { status: 400 }
-      );
-    }
-
-    await syncSinglePhaseToDb(phase);
-
-    return NextResponse.json({ success: true, phaseId: phase.id });
-  } catch (error: unknown) {
-    console.error('Erro ao atualizar fase no banco:', error);
-    const message = error instanceof Error ? error.message : 'Erro ao sincronizar fase com o banco';
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
-}
+import type { PhaseMetadataPayload } from '@/types';
 
 export async function PATCH(
   req: Request,

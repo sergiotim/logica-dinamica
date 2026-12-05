@@ -8,6 +8,9 @@ import type {
   PhaseDeletionImpact,
   ReorderPhasesResult,
   ImportPhasesResponse,
+  CreateQuestionResult,
+  QuestionDeletionImpact,
+  ReorderQuestionsResult,
 } from '@/types';
 import { Prisma, QuestionType as PrismaQuestionType } from '@prisma/client';
 
@@ -32,6 +35,20 @@ export class DuplicatePhaseError extends Error {
   constructor(message = 'Já existe uma fase com este identificador.') {
     super(message);
     this.name = 'DuplicatePhaseError';
+  }
+}
+
+export class QuestionNotFoundError extends Error {
+  constructor(message = 'Questão não encontrada.') {
+    super(message);
+    this.name = 'QuestionNotFoundError';
+  }
+}
+
+export class DuplicateQuestionError extends Error {
+  constructor(message = 'Já existe uma questão com este identificador.') {
+    super(message);
+    this.name = 'DuplicateQuestionError';
   }
 }
 
@@ -280,6 +297,45 @@ export async function deletePhaseFromDb(
 }
 
 /**
+ * Executa merge seguro de ordenação preservando registros criados concorrentemente
+ * e filtrando apenas itens cuja ordem realmente mudou.
+ */
+function computeSafeOrderMerge(
+  dbRows: Array<{ id: string; order: number }>,
+  requestedIds: string[]
+): {
+  finalOrder: string[];
+  hasExternalChanges: boolean;
+  changedEntries: Array<{ id: string; newOrder: number }>;
+} {
+  const currentOrderMap = new Map(dbRows.map((row) => [row.id, row.order]));
+  const dbIdSet = new Set(dbRows.map((row) => row.id));
+
+  const uniqueRequested: string[] = [];
+  const seenRequested = new Set<string>();
+  for (const id of requestedIds) {
+    if (!seenRequested.has(id)) {
+      seenRequested.add(id);
+      uniqueRequested.push(id);
+    }
+  }
+
+  const validRequestedIds = uniqueRequested.filter((id) => dbIdSet.has(id));
+  const validSet = new Set(validRequestedIds);
+  const unseenDbIds = dbRows.map((row) => row.id).filter((id) => !validSet.has(id));
+
+  const finalOrder = [...validRequestedIds, ...unseenDbIds];
+  const hasExternalChanges =
+    unseenDbIds.length > 0 || validRequestedIds.length !== uniqueRequested.length;
+
+  const changedEntries = finalOrder
+    .map((id, idx) => ({ id, newOrder: idx }))
+    .filter(({ id, newOrder }) => currentOrderMap.get(id) !== newOrder);
+
+  return { finalOrder, hasExternalChanges, changedEntries };
+}
+
+/**
  * Reordena fases fazendo merge seguro com o estado atual do banco para preservar fases concorrentes,
  * atualizando apenas a coluna `order` em um único UPDATE SQL parametrizado.
  */
@@ -291,29 +347,10 @@ export async function reorderPhasesInDb(orderedIds: string[]): Promise<ReorderPh
         orderBy: { order: 'asc' },
       });
 
-      const currentOrderMap = new Map(dbPhases.map((p) => [p.id, p.order]));
-      const dbIdSet = new Set(dbPhases.map((p) => p.id));
-
-      const uniqueRequested: string[] = [];
-      const seenRequested = new Set<string>();
-      for (const id of orderedIds) {
-        if (!seenRequested.has(id)) {
-          seenRequested.add(id);
-          uniqueRequested.push(id);
-        }
-      }
-
-      const validRequestedIds = uniqueRequested.filter((id) => dbIdSet.has(id));
-      const validSet = new Set(validRequestedIds);
-      const unseenDbIds = dbPhases.map((p) => p.id).filter((id) => !validSet.has(id));
-
-      const finalOrder = [...validRequestedIds, ...unseenDbIds];
-      const hasExternalChanges =
-        unseenDbIds.length > 0 || validRequestedIds.length !== uniqueRequested.length;
-
-      const changedEntries = finalOrder
-        .map((id, idx) => ({ id, newOrder: idx }))
-        .filter(({ id, newOrder }) => currentOrderMap.get(id) !== newOrder);
+      const { finalOrder, hasExternalChanges, changedEntries } = computeSafeOrderMerge(
+        dbPhases,
+        orderedIds
+      );
 
       if (changedEntries.length > 0) {
         const valueTuples = changedEntries.map(
@@ -390,79 +427,192 @@ export async function importPhasesToDb(phases: Phase[]): Promise<ImportPhasesRes
 }
 
 /**
- * Sincroniza uma única fase ativa e suas questões no banco Neon em transação atômica.
- * Usado para operações de questões do Editor até a Issue #6.
+ * Cria uma única questão ao final da fase alvo sem reescrever a fase ou as demais questões.
  */
-export async function syncSinglePhaseToDb(phase: Phase): Promise<void> {
-  await prisma.$transaction(
+export async function createQuestionInDb(
+  phaseId: string,
+  question: Question
+): Promise<CreateQuestionResult> {
+  try {
+    return await prisma.$transaction(
+      async (tx) => {
+        const phase = await tx.phase.findUnique({
+          where: { id: phaseId },
+          select: { id: true },
+        });
+
+        if (!phase) {
+          throw new PhaseNotFoundError();
+        }
+
+        const agg = await tx.question.aggregate({
+          where: { phaseId },
+          _max: { order: true },
+        });
+        const nextOrder = (agg._max.order ?? -1) + 1;
+        const data = serializeQuestionForDb(question, phaseId, nextOrder);
+
+        await tx.question.create({ data });
+
+        return {
+          questionId: question.id,
+          phaseId,
+          order: nextOrder,
+        };
+      },
+      {
+        maxWait: 10000,
+        timeout: 15000,
+      }
+    );
+  } catch (error: unknown) {
+    if ((error as { code?: string })?.code === 'P2002') {
+      throw new DuplicateQuestionError();
+    }
+    throw error;
+  }
+}
+
+/**
+ * Atualiza exclusivamente os campos e o content JSON de uma questão específica sem alterar order nem Phase.
+ */
+export async function updateQuestionInDb(question: Question): Promise<void> {
+  const serialized = serializeQuestionForDb(question, '', 0);
+  try {
+    await prisma.question.update({
+      where: { id: serialized.id },
+      data: {
+        type: serialized.type,
+        topic: serialized.topic,
+        enunciado: serialized.enunciado,
+        content: serialized.content,
+      },
+    });
+  } catch (error: unknown) {
+    if ((error as { code?: string })?.code === 'P2025') {
+      throw new QuestionNotFoundError();
+    }
+    throw error;
+  }
+}
+
+/**
+ * Consulta o impacto (submissões e alunos afetados) antes da exclusão explícita de uma questão.
+ */
+export async function getQuestionDeletionImpact(
+  questionId: string
+): Promise<QuestionDeletionImpact | null> {
+  const question = await prisma.question.findUnique({
+    where: { id: questionId },
+    select: { id: true },
+  });
+
+  if (!question) {
+    return null;
+  }
+
+  const [submissionsCount, groupedStudents] = await Promise.all([
+    prisma.submission.count({
+      where: { questionId },
+    }),
+    prisma.submission.groupBy({
+      by: ['userId'],
+      where: { questionId },
+    }),
+  ]);
+
+  return {
+    questionId,
+    submissionsCount,
+    studentsAffectedCount: groupedStudents.length,
+  };
+}
+
+/**
+ * Exclui exclusivamente a questão alvo e compacta as ordens posteriores na mesma fase.
+ */
+export async function deleteQuestionFromDb(
+  questionId: string
+): Promise<{ deletedId: string; phaseId: string }> {
+  return prisma.$transaction(
     async (tx) => {
-      // 1. Busca a ordem atual da fase no banco (se já existir), ou calcula após a maior ordem disponível
-      const existingPhase = await tx.phase.findUnique({
-        where: { id: phase.id },
-        select: { order: true },
+      const existing = await tx.question.findUnique({
+        where: { id: questionId },
+        select: { id: true, phaseId: true, order: true },
       });
 
-      let phaseOrder = existingPhase?.order;
-      if (phaseOrder === undefined) {
-        const agg = await tx.phase.aggregate({ _max: { order: true } });
-        phaseOrder = (agg._max.order ?? -1) + 1;
+      if (!existing) {
+        throw new QuestionNotFoundError();
       }
 
-      const phaseIcon = encodePhaseIcon(phase.icone, phase.oculta);
-
-      // 2. Upsert da fase (atualiza título e ícone preservando a ordem)
-      await tx.phase.upsert({
-        where: { id: phase.id },
-        update: {
-          title: phase.titulo,
-          icon: phaseIcon,
-          order: phaseOrder,
-        },
-        create: {
-          id: phase.id,
-          title: phase.titulo,
-          icon: phaseIcon,
-          order: phaseOrder,
-        },
+      await tx.question.delete({
+        where: { id: questionId },
       });
 
-      // 3. Exclui questões removidas desta fase
-      const questionIds = phase.questoes.map((q) => q.id);
-      if (questionIds.length === 0) {
-        await tx.question.deleteMany({
-          where: { phaseId: phase.id },
-        });
-      } else {
-        await tx.question.deleteMany({
-          where: {
-            phaseId: phase.id,
-            id: { notIn: questionIds },
-          },
-        });
-      }
+      await tx.question.updateMany({
+        where: { phaseId: existing.phaseId, order: { gt: existing.order } },
+        data: { order: { decrement: 1 } },
+      });
 
-      // 4. Upsert de cada questão desta fase na ordem indicada via Promise.all
-      await Promise.all(
-        phase.questoes.map((question, qIndex) => {
-          const serialized = serializeQuestionForDb(question, phase.id, qIndex);
-          return tx.question.upsert({
-            where: { id: serialized.id },
-            update: {
-              phaseId: serialized.phaseId,
-              type: serialized.type,
-              topic: serialized.topic,
-              enunciado: serialized.enunciado,
-              order: serialized.order,
-              content: serialized.content,
-            },
-            create: serialized,
-          });
-        })
-      );
+      return {
+        deletedId: questionId,
+        phaseId: existing.phaseId,
+      };
     },
     {
       maxWait: 10000,
-      timeout: 30000,
+      timeout: 15000,
+    }
+  );
+}
+
+/**
+ * Reordena questões de uma fase com merge seguro preservando questões concorrentes
+ * e atualizando apenas `order` em um único UPDATE SQL parametrizado.
+ */
+export async function reorderQuestionsInDb(
+  phaseId: string,
+  orderedIds: string[]
+): Promise<ReorderQuestionsResult> {
+  return prisma.$transaction(
+    async (tx) => {
+      const phase = await tx.phase.findUnique({
+        where: { id: phaseId },
+        select: { id: true },
+      });
+
+      if (!phase) {
+        throw new PhaseNotFoundError();
+      }
+
+      const dbQuestions = await tx.question.findMany({
+        where: { phaseId },
+        select: { id: true, order: true },
+        orderBy: { order: 'asc' },
+      });
+
+      const { finalOrder, hasExternalChanges, changedEntries } = computeSafeOrderMerge(
+        dbQuestions,
+        orderedIds
+      );
+
+      if (changedEntries.length > 0) {
+        const valueTuples = changedEntries.map(
+          ({ id, newOrder }) => Prisma.sql`(${id}::text, ${newOrder}::int)`
+        );
+        await tx.$executeRaw(
+          Prisma.sql`UPDATE "Question" AS q SET "order" = v.ord, "updatedAt" = NOW() FROM (VALUES ${Prisma.join(valueTuples)}) AS v(id, ord) WHERE q.id = v.id`
+        );
+      }
+
+      return {
+        orderedIds: finalOrder,
+        hasExternalChanges,
+      };
+    },
+    {
+      maxWait: 10000,
+      timeout: 15000,
     }
   );
 }

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Phase, Question, LucideIconName, PhaseDeletionImpact } from '@/types';
+import { Phase, Question, LucideIconName, PhaseDeletionImpact, QuestionDeletionImpact } from '@/types';
 import { QuestionList } from './QuestionList';
 import { ICON_OPTIONS, ICON_MAP } from '@/lib/icons';
 import { Button } from '@/components/ui/Button';
@@ -16,6 +16,7 @@ interface PhaseEditorProps {
   onEditQuestion: (question: Question) => void;
   onSaveQuestion?: (question: Question) => void;
   onDeleteQuestion: (questionId: string) => void;
+  onRequestQuestionImpact?: (questionId: string) => Promise<QuestionDeletionImpact | null>;
   onReorderQuestions: (oldIndex: number, newIndex: number) => void;
   onExportPhase?: (phaseId: string) => void;
   isStructuralDisabled?: boolean;
@@ -33,12 +34,14 @@ export const PhaseEditor: React.FC<PhaseEditorProps> = ({
   onEditQuestion,
   onSaveQuestion,
   onDeleteQuestion,
+  onRequestQuestionImpact,
   onReorderQuestions,
   onExportPhase,
   isStructuralDisabled = false,
   onModalVisibilityChange,
 }) => {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [isQuestionDeleteModalOpen, setIsQuestionDeleteModalOpen] = useState(false);
   const [deleteWarning, setDeleteWarning] = useState<string | null>(null);
   const [impactStatus, setImpactStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
   const [deletionImpact, setDeletionImpact] = useState<PhaseDeletionImpact | null>(null);
@@ -62,8 +65,8 @@ export const PhaseEditor: React.FC<PhaseEditorProps> = ({
   }, [phase.id]);
 
   useEffect(() => {
-    onModalVisibilityChange?.(showDeleteModal);
-  }, [showDeleteModal, onModalVisibilityChange]);
+    onModalVisibilityChange?.(showDeleteModal || isQuestionDeleteModalOpen);
+  }, [showDeleteModal, isQuestionDeleteModalOpen, onModalVisibilityChange]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -276,7 +279,10 @@ export const PhaseEditor: React.FC<PhaseEditorProps> = ({
             : undefined
         }
         onDeleteQuestion={onDeleteQuestion}
+        onRequestQuestionImpact={onRequestQuestionImpact}
         onReorderQuestions={onReorderQuestions}
+        isStructuralDisabled={isStructuralDisabled}
+        onModalVisibilityChange={setIsQuestionDeleteModalOpen}
       />
 
       {/* Modal de Confirmação de Exclusão da Fase */}

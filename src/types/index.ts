@@ -144,6 +144,25 @@ export interface ImportPhasesResponse {
   phaseOrders: { id: string; order: number }[];
 }
 
+// --- Contratos de API Granular de Questões (Issue #6 / ADR-003) ---
+
+export interface CreateQuestionResult {
+  questionId: string;
+  phaseId: string;
+  order: number;
+}
+
+export interface QuestionDeletionImpact {
+  questionId: string;
+  submissionsCount: number;
+  studentsAffectedCount: number;
+}
+
+export interface ReorderQuestionsResult {
+  orderedIds: string[];
+  hasExternalChanges: boolean;
+}
+
 // --- Tipos de Analytics do Professor (SPEC-007) ---
 
 export interface QuestionTypePerformance {

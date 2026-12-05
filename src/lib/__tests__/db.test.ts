@@ -1,6 +1,5 @@
 import {
   getPhasesFromDb,
-  syncSinglePhaseToDb,
   createPhaseInDb,
   updatePhaseMetadataInDb,
   getPhaseDeletionImpact,
@@ -40,8 +39,9 @@ describe('db.ts (Neon PostgreSQL Service)', () => {
     jest.clearAllMocks();
   });
 
-  it('removeu completamente a função monolítica destrutiva syncPhasesToDb', () => {
+  it('removeu completamente as funções destrutivas syncPhasesToDb e syncSinglePhaseToDb', () => {
     expect((dbModule as Record<string, unknown>).syncPhasesToDb).toBeUndefined();
+    expect((dbModule as Record<string, unknown>).syncSinglePhaseToDb).toBeUndefined();
   });
 
   describe('getPhasesFromDb()', () => {
@@ -541,157 +541,6 @@ describe('db.ts (Neon PostgreSQL Service)', () => {
       await expect(
         importPhasesToDb([{ id: 'dup-id', titulo: 'Duplicada', icone: 'Network', questoes: [] }])
       ).rejects.toThrow(DuplicatePhaseError);
-    });
-  });
-
-  describe('syncSinglePhaseToDb()', () => {
-    it('sincroniza uma única fase preservando a ordem existente e atualizando questões', async () => {
-      const mockTx = {
-        phase: {
-          findUnique: jest.fn().mockResolvedValue({ order: 2 }),
-          aggregate: jest.fn(),
-          upsert: jest.fn(),
-        },
-        question: {
-          deleteMany: jest.fn(),
-          upsert: jest.fn(),
-        },
-      };
-
-      (prisma.$transaction as jest.Mock).mockImplementation(async (callback) => {
-        return callback(mockTx);
-      });
-
-      const phase: Phase = {
-        id: 'fase-2',
-        titulo: 'Fase 2 Atualizada',
-        icone: 'Table2',
-        questoes: [
-          {
-            id: 'q-2',
-            tipo: 'diagramacao',
-            topico: 'Premissas',
-            enunciado: 'Enunciado 2',
-            frases: [],
-            resposta_esperada: {},
-          },
-        ],
-      };
-
-      await syncSinglePhaseToDb(phase);
-
-      expect(prisma.$transaction).toHaveBeenCalledWith(
-        expect.any(Function),
-        { maxWait: 10000, timeout: 30000 }
-      );
-
-      expect(mockTx.phase.findUnique).toHaveBeenCalledWith({
-        where: { id: 'fase-2' },
-        select: { order: true },
-      });
-
-      expect(mockTx.phase.upsert).toHaveBeenCalledWith({
-        where: { id: 'fase-2' },
-        update: { title: 'Fase 2 Atualizada', icon: 'Table2', order: 2 },
-        create: { id: 'fase-2', title: 'Fase 2 Atualizada', icon: 'Table2', order: 2 },
-      });
-
-      expect(mockTx.question.deleteMany).toHaveBeenCalledWith({
-        where: { phaseId: 'fase-2', id: { notIn: ['q-2'] } },
-      });
-
-      expect(mockTx.question.upsert).toHaveBeenCalledWith({
-        where: { id: 'q-2' },
-        update: {
-          phaseId: 'fase-2',
-          type: 'DIAGRAMACAO',
-          topic: 'Premissas',
-          enunciado: 'Enunciado 2',
-          order: 0,
-          content: { frases: [], resposta_esperada: {} },
-        },
-        create: {
-          id: 'q-2',
-          phaseId: 'fase-2',
-          type: 'DIAGRAMACAO',
-          topic: 'Premissas',
-          enunciado: 'Enunciado 2',
-          order: 0,
-          content: { frases: [], resposta_esperada: {} },
-        },
-      });
-    });
-
-    it('calcula nova ordem via _max.order + 1 para fase inédita e remove todas as questões se a lista estiver vazia', async () => {
-      const mockTx = {
-        phase: {
-          findUnique: jest.fn().mockResolvedValue(null),
-          aggregate: jest.fn().mockResolvedValue({ _max: { order: 4 } }),
-          upsert: jest.fn(),
-        },
-        question: {
-          deleteMany: jest.fn(),
-          upsert: jest.fn(),
-        },
-      };
-
-      (prisma.$transaction as jest.Mock).mockImplementation(async (callback) => {
-        return callback(mockTx);
-      });
-
-      const phase: Phase = {
-        id: 'fase-nova',
-        titulo: 'Fase Inédita',
-        icone: 'PenLine',
-        questoes: [],
-      };
-
-      await syncSinglePhaseToDb(phase);
-
-      expect(mockTx.phase.aggregate).toHaveBeenCalledWith({ _max: { order: true } });
-      expect(mockTx.phase.upsert).toHaveBeenCalledWith({
-        where: { id: 'fase-nova' },
-        update: { title: 'Fase Inédita', icon: 'PenLine', order: 5 },
-        create: { id: 'fase-nova', title: 'Fase Inédita', icon: 'PenLine', order: 5 },
-      });
-
-      expect(mockTx.question.deleteMany).toHaveBeenCalledWith({
-        where: { phaseId: 'fase-nova' },
-      });
-      expect(mockTx.question.upsert).not.toHaveBeenCalled();
-    });
-
-    it('persiste a flag :oculta no icon quando a fase for oculta', async () => {
-      const mockTx = {
-        phase: {
-          findUnique: jest.fn().mockResolvedValue({ order: 2 }),
-          upsert: jest.fn(),
-        },
-        question: {
-          deleteMany: jest.fn(),
-          upsert: jest.fn(),
-        },
-      };
-
-      (prisma.$transaction as jest.Mock).mockImplementation(async (callback) => {
-        return callback(mockTx);
-      });
-
-      const phase: Phase = {
-        id: 'fase-1',
-        titulo: 'Fase 1',
-        icone: 'PenLine',
-        oculta: true,
-        questoes: [],
-      };
-
-      await syncSinglePhaseToDb(phase);
-
-      expect(mockTx.phase.upsert).toHaveBeenCalledWith({
-        where: { id: 'fase-1' },
-        update: { title: 'Fase 1', icon: 'PenLine:oculta', order: 2 },
-        create: { id: 'fase-1', title: 'Fase 1', icon: 'PenLine:oculta', order: 2 },
-      });
     });
   });
 

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Phase, Question, LucideIconName, PhaseDeletionImpact } from '@/types';
+import { Phase, Question, LucideIconName, PhaseDeletionImpact, QuestionDeletionImpact } from '@/types';
 import { PhaseSidebar } from './PhaseSidebar';
 import { PhaseEditor } from './PhaseEditor';
 import { QuestionFormModal } from './QuestionFormModal';
@@ -15,6 +15,7 @@ interface EditorLayoutProps {
   onRequestPhaseImpact?: (phaseId: string) => Promise<PhaseDeletionImpact | null>;
   onSaveQuestion: (phaseId: string, question: Question) => void;
   onDeleteQuestion: (phaseId: string, questionId: string) => void;
+  onRequestQuestionImpact?: (questionId: string) => Promise<QuestionDeletionImpact | null>;
   onReorderPhases: (oldIndex: number, newIndex: number) => void;
   onReorderQuestions: (phaseId: string, oldIndex: number, newIndex: number) => void;
   onImportPackage?: (pkg: unknown) => void;
@@ -35,6 +36,7 @@ export const EditorLayout: React.FC<EditorLayoutProps> = ({
   onRequestPhaseImpact,
   onSaveQuestion,
   onDeleteQuestion,
+  onRequestQuestionImpact,
   onReorderPhases,
   onReorderQuestions,
   onImportPackage,
@@ -108,6 +110,7 @@ export const EditorLayout: React.FC<EditorLayoutProps> = ({
               onEditQuestion={handleOpenEditQuestion}
               onSaveQuestion={(q) => onSaveQuestion(selectedPhase.id, q)}
               onDeleteQuestion={(qId) => onDeleteQuestion(selectedPhase.id, qId)}
+              onRequestQuestionImpact={onRequestQuestionImpact}
               onReorderQuestions={(oldIdx, newIdx) =>
                 onReorderQuestions(selectedPhase.id, oldIdx, newIdx)
               }
