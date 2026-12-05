@@ -21,11 +21,13 @@ O formato baseia-se no padrão da indústria para registros de alterações (Kee
 - **Fluxo Monolítico Destrutivo:** removidos `syncPhasesToDb` (`src/lib/db.ts`), `savePhasesApi` (`src/lib/api.ts`) e `persistState` (`src/app/editor/page.tsx`), eliminando `phase.deleteMany({ id: { notIn } })` e o risco de perda em cascata de fases/submissões em abas defasadas.
 
 ### Corrigido (Fixed)
+- **Isolamento de Conteúdo Oculto no Analytics de Estudantes (Issue #10):**
+  - `getStudentAnalyticsOverview` e `getStudentDetailAnalytics` (`src/lib/analytics.ts`) agora filtram as submissões pelo conjunto de questões ativas (`!fase.oculta && !questao.oculta`) via helpers compartilhados (`filterActivePhasesWithQuestions` e `buildStudentMetricItem`), evitando que erros e datas de atividade de fases/questões ocultas inflam `totalErros`, `ultimaAtividade` (inclusive no cabeçalho do Raio-X) e distorçam o KPI `naoIniciadosTotal`, sem remover registros históricos de `Submission` no PostgreSQL.
 - **Falso Positivo na Importação:** `handleImportPackage` agora exibe toast de sucesso apenas após confirmação `201 Created` de todos os lotes no banco.
 - **Colisão de `order` após exclusões:** `syncSinglePhaseToDb` passou a usar `aggregate({ _max: { order: true } })` em vez de `count()`.
 
 ### Testes (Tests)
-- Suíte expandida para **30 suítes / 369 testes** com cobertura TDD completa em `db.test.ts`, `exportImport.test.ts`, `apiPhases.test.ts`, `apiPhaseId.test.ts`, `apiPhaseStructural.test.ts` e `EditorPhaseSync.test.tsx`.
+- Suíte atualizada com 4 novos testes de regressão em `src/lib/__tests__/studentAnalytics.test.ts` cobrindo isolamento de fases/questões ocultas na visão de Estudantes e no Raio-X (Issue #10) — totalizando **31 suítes / 393 testes** aprovados.
 
 ## [2.9.0] - 2026-09-21 (Analytics Centrado no Estudante e Rastreio de Repetições/Erros - SPEC-007)
 

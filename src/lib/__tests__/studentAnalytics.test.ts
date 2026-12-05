@@ -4,7 +4,7 @@
  * SPEC: analytics-spec.md — [SPEC-007 v2.8.0]
  */
 
-import { getStudentAnalyticsOverview } from '@/lib/analytics';
+import { getStudentAnalyticsOverview, getStudentDetailAnalytics } from '@/lib/analytics';
 import { prisma } from '@/lib/prisma';
 
 // Mock do Prisma Neon PostgreSQL
@@ -12,6 +12,7 @@ jest.mock('@/lib/prisma', () => ({
   prisma: {
     user: {
       findMany: jest.fn(),
+      findUnique: jest.fn(),
       count: jest.fn(),
     },
     phase: {
@@ -255,6 +256,168 @@ describe('studentAnalytics.ts (SPEC-007 v2.8.0 - TDD Fase Vermelha)', () => {
       expect(aluno.nota).toBeUndefined();
       expect(aluno.grade).toBeUndefined();
       expect(aluno.score).toBeUndefined();
+    });
+
+    it('deve ignorar erros e última atividade de fases ocultas (:oculta) e contabilizar aluno em naoIniciadosTotal (Issue #10 - Cenário 1)', async () => {
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([
+        { id: 'aluno-1', name: 'Ana Silva', email: 'ana@faculdade.edu', role: 'STUDENT', image: null },
+      ]);
+      (prisma.phase.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'fase-oculta',
+          title: 'Fase A (Oculta)',
+          icon: 'Network:oculta',
+          order: 0,
+          questions: [
+            { id: 'q-oculta-1', type: 'FORMALIZACAO', topic: 'T1', enunciado: 'E1', order: 0, content: {} },
+          ],
+        },
+        {
+          id: 'fase-ativa',
+          title: 'Fase B (Ativa)',
+          icon: 'Table2',
+          order: 1,
+          questions: [
+            { id: 'q-ativa-1', type: 'FORMALIZACAO', topic: 'T2', enunciado: 'E2', order: 0, content: {} },
+          ],
+        },
+      ]);
+      (prisma.submission.findMany as jest.Mock).mockResolvedValue([
+        { id: 's1', userId: 'aluno-1', questionId: 'q-oculta-1', isCorrect: false, answer: 'P', createdAt: new Date('2026-10-01T10:00:00Z') },
+        { id: 's2', userId: 'aluno-1', questionId: 'q-oculta-1', isCorrect: false, answer: 'Q', createdAt: new Date('2026-10-01T10:01:00Z') },
+        { id: 's3', userId: 'aluno-1', questionId: 'q-oculta-1', isCorrect: true, answer: 'P -> Q', createdAt: new Date('2026-10-01T10:02:00Z') },
+      ]);
+
+      const result = await getStudentAnalyticsOverview();
+      const aluno = result.students[0];
+
+      expect(aluno.questoesConcluidas).toBe(0);
+      expect(aluno.porcentagemConcluida).toBe(0);
+      expect(aluno.totalErros).toBe(0);
+      expect(aluno.ultimaAtividade).toBeNull();
+      expect(result.naoIniciadosTotal).toBe(1);
+    });
+
+    it('deve desconsiderar erros e datas de questões ocultas (content.oculta) mantendo apenas métricas das questões ativas (Issue #10)', async () => {
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([
+        { id: 'aluno-1', name: 'Bruno Souza', email: 'bruno@faculdade.edu', role: 'STUDENT', image: null },
+      ]);
+      (prisma.phase.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'fase-1',
+          title: 'Fase 1',
+          icon: 'Network',
+          order: 0,
+          questions: [
+            { id: 'q-visivel', type: 'FORMALIZACAO', topic: 'T1', enunciado: 'Visível', order: 0, content: {} },
+            { id: 'q-oculta', type: 'FORMALIZACAO', topic: 'T2', enunciado: 'Oculta', order: 1, content: { oculta: true } },
+          ],
+        },
+      ]);
+      (prisma.submission.findMany as jest.Mock).mockResolvedValue([
+        // 1 erro e 1 acerto na questão visível em 01/10
+        { id: 's1', userId: 'aluno-1', questionId: 'q-visivel', isCorrect: false, answer: 'P', createdAt: new Date('2026-10-01T09:00:00Z') },
+        { id: 's2', userId: 'aluno-1', questionId: 'q-visivel', isCorrect: true, answer: 'P ^ Q', createdAt: new Date('2026-10-01T09:05:00Z') },
+        // 3 erros mais recentes na questão oculta em 05/10
+        { id: 's3', userId: 'aluno-1', questionId: 'q-oculta', isCorrect: false, answer: 'A', createdAt: new Date('2026-10-05T14:00:00Z') },
+        { id: 's4', userId: 'aluno-1', questionId: 'q-oculta', isCorrect: false, answer: 'B', createdAt: new Date('2026-10-05T14:01:00Z') },
+        { id: 's5', userId: 'aluno-1', questionId: 'q-oculta', isCorrect: false, answer: 'C', createdAt: new Date('2026-10-05T14:02:00Z') },
+      ]);
+
+      const result = await getStudentAnalyticsOverview();
+      const aluno = result.students[0];
+
+      expect(aluno.questoesConcluidas).toBe(1);
+      expect(aluno.totalQuestoesAtivas).toBe(1);
+      expect(aluno.totalErros).toBe(1);
+      expect(aluno.ultimaAtividade).toBe('2026-10-01T09:05:00.000Z');
+      expect(result.naoIniciadosTotal).toBe(0);
+    });
+  });
+
+  describe('getStudentDetailAnalytics() - Isolamento de Conteúdo Oculto (Issue #10)', () => {
+    it('deve ignorar erros e última atividade de questão oculta no cabeçalho do Raio-X mantendo coerência com as fases listadas (Issue #10 - Cenário 2)', async () => {
+      (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+        id: 'aluno-1',
+        name: 'Carlos Lima',
+        email: 'carlos@faculdade.edu',
+        role: 'STUDENT',
+        image: null,
+      });
+      (prisma.phase.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'fase-1',
+          title: 'Fase 1',
+          icon: 'Network',
+          order: 0,
+          questions: [
+            { id: 'q1', type: 'FORMALIZACAO', topic: 'T1', enunciado: 'Q1 visível', order: 0, content: {} },
+            { id: 'q2', type: 'FORMALIZACAO', topic: 'T2', enunciado: 'Q2 oculta', order: 1, content: { oculta: true } },
+          ],
+        },
+      ]);
+      (prisma.submission.findMany as jest.Mock).mockResolvedValue([
+        { id: 's1', userId: 'aluno-1', questionId: 'q2', isCorrect: false, answer: 'A', createdAt: new Date('2026-10-02T12:00:00Z') },
+        { id: 's2', userId: 'aluno-1', questionId: 'q2', isCorrect: false, answer: 'B', createdAt: new Date('2026-10-02T12:01:00Z') },
+        { id: 's3', userId: 'aluno-1', questionId: 'q2', isCorrect: false, answer: 'C', createdAt: new Date('2026-10-02T12:02:00Z') },
+      ]);
+
+      const detail = await getStudentDetailAnalytics('aluno-1');
+      const totalErrosNasFases = detail.fases
+        .flatMap((f) => f.questoes)
+        .reduce((acc, q) => acc + q.errosCount, 0);
+
+      expect(detail.fases[0].questoes).toHaveLength(1);
+      expect(detail.fases[0].questoes[0].status).toBe('nao_iniciada');
+      expect(totalErrosNasFases).toBe(0);
+      expect(detail.student.totalErros).toBe(0);
+      expect(detail.student.ultimaAtividade).toBeNull();
+    });
+
+    it('deve ignorar erros e última atividade de fase oculta no Raio-X quando há atividade anterior em fase visível (Issue #10)', async () => {
+      (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+        id: 'aluno-2',
+        name: 'Diana Prince',
+        email: 'diana@faculdade.edu',
+        role: 'STUDENT',
+        image: null,
+      });
+      (prisma.phase.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'fase-visivel',
+          title: 'Fase Visível',
+          icon: 'Network',
+          order: 0,
+          questions: [
+            { id: 'q-visivel', type: 'DIAGRAMACAO', topic: 'T1', enunciado: 'Visível', order: 0, content: {} },
+          ],
+        },
+        {
+          id: 'fase-oculta',
+          title: 'Fase Oculta',
+          icon: 'Table2:oculta',
+          order: 1,
+          questions: [
+            { id: 'q-oculta', type: 'TABELA_VERDADE', topic: 'T2', enunciado: 'Oculta', order: 0, content: {} },
+          ],
+        },
+      ]);
+      (prisma.submission.findMany as jest.Mock).mockResolvedValue([
+        { id: 's1', userId: 'aluno-2', questionId: 'q-visivel', isCorrect: false, answer: { f1: 'P' }, createdAt: new Date('2026-10-01T08:00:00Z') },
+        { id: 's2', userId: 'aluno-2', questionId: 'q-visivel', isCorrect: true, answer: { f1: 'C' }, createdAt: new Date('2026-10-01T08:10:00Z') },
+        { id: 's3', userId: 'aluno-2', questionId: 'q-oculta', isCorrect: false, answer: ['V'], createdAt: new Date('2026-10-10T18:00:00Z') },
+        { id: 's4', userId: 'aluno-2', questionId: 'q-oculta', isCorrect: false, answer: ['F'], createdAt: new Date('2026-10-10T18:05:00Z') },
+      ]);
+
+      const detail = await getStudentDetailAnalytics('aluno-2');
+      const totalErrosNasFases = detail.fases
+        .flatMap((f) => f.questoes)
+        .reduce((acc, q) => acc + q.errosCount, 0);
+
+      expect(detail.fases).toHaveLength(1);
+      expect(totalErrosNasFases).toBe(1);
+      expect(detail.student.totalErros).toBe(1);
+      expect(detail.student.ultimaAtividade).toBe('2026-10-01T08:10:00.000Z');
     });
   });
 });
