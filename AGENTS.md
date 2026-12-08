@@ -54,7 +54,8 @@ forms/
 │   ├── adr/                     # Architecture Decision Records (imutáveis)
 │   │   ├── adr-001-granular-sync-neon-adapter.md
 │   │   ├── adr-002-granular-phase-structural-sync.md # [ADR-002] Sincronização Granular de Operações Estruturais de Fases (Issue #5)
-│   │   └── adr-003-granular-question-sync.md         # [ADR-003] Sincronização Granular de Operações em Questões Individuais (Issue #6)
+│   │   ├── adr-003-granular-question-sync.md         # [ADR-003] Sincronização Granular de Operações em Questões Individuais (Issue #6)
+│   │   └── adr-004-server-side-analytics-pagination-lazy-loading.md # [ADR-004] Paginação Server-Side e Lazy Loading no Dashboard de Analytics (Issue #15)
 │   ├── rfcs/                    # Requests for Comments / Propostas arquiteturais
 │   │   └── rfc-001-resiliencia-sync-banco.md
 │   ├── reference/               # Referências técnicas, schemas JSON, brand kit e arquitetura
@@ -92,6 +93,9 @@ forms/
 │   │   ├── EditorPhaseSync.test.tsx # Testes de integração da sincronização granular de fases (Issue #5)
 │   │   ├── EditorQuestionSync.test.tsx # Testes de integração da sincronização granular de questões (Issue #6)
 │   │   ├── apiSubmissions.test.ts # Testes dos endpoints de API de submissões (GET/POST)
+│   │   ├── apiAnalytics.test.ts # Testes dos endpoints de analytics (/students, /content, /questions/[id])
+│   │   ├── AnalyticsPage.test.tsx # Testes de integração da página de analytics (/editor/analytics)
+│   │   ├── ContentAnalyticsPagination.test.tsx # Testes de paginação dupla e lazy loading da aba Conteúdo
 │   │   └── proxy.test.ts        # Testes do proxy de proteção de rotas
 │   ├── app/                     # Next.js App Router
 │   │   ├── page.tsx             # Modo Estudo (Lobby, Quiz, Conclusão de Fase, Exit Modal)
@@ -101,7 +105,11 @@ forms/
 │   │   │   ├── page.tsx         # Modo Editor (Gerenciamento de fases e questões)
 │   │   │   └── analytics/
 │   │   │       └── page.tsx     # Dashboard de Análises dos Estudantes (RSC)
-│   │   ├── api/                 # Rotas de API do App Router (NextAuth, Phases, Submissions)
+│   │   ├── api/                 # Rotas de API do App Router (NextAuth, Phases, Questions, Submissions, Analytics)
+│   │   │   └── analytics/
+│   │   │       ├── students/    # GET /api/analytics/students (paginação server-side) e [id]/route.ts
+│   │   │       ├── content/     # GET /api/analytics/content (lazy loading + paginação dupla)
+│   │   │       └── questions/[id]/ # GET /api/analytics/questions/[id] (lazy loading do Raio-X)
 │   │   ├── layout.tsx           # Wrapper principal da aplicação com SessionProvider
 │   │   └── globals.css          # Estilos globais e animações customizadas
 │   ├── components/              # Componentes React
@@ -109,6 +117,8 @@ forms/
 │   │   │   ├── analytics/
 │   │   │   │   ├── StudentAnalyticsDashboard.tsx # Painel centrado no estudante (KPIs, tabela, filtros)
 │   │   │   │   ├── StudentDetailModal.tsx        # Modal Raio-X individual com histórico detalhado e acordeões
+│   │   │   │   ├── QuestionDetailModal.tsx       # Modal Raio-X da questão com lazy loading e cache em memória
+│   │   │   │   ├── PaginationBar.tsx             # Barra de paginação reutilizável para tabelas e listas
 │   │   │   │   └── legacy/                       # Componentes analíticos legados arquivados
 │   │   │   ├── EditorLayout.tsx       # Shell com Navbar e layout responsivo
 │   │   │   ├── PhaseSidebar.tsx       # Sidebar de fases com DnD e botões de exportar/importar
