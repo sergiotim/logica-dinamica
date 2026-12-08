@@ -142,8 +142,8 @@ describe('contentAnalytics (SPEC-009 - TDD Fase Vermelha)', () => {
     const q1Metrics = result.contentAnalytics?.questions.find((q) => q.questionId === 'q1');
 
     expect(q1Metrics?.rapidGuessCount).toBe(1);
-    const u1Breakdown = q1Metrics?.studentBreakdown.find((s) => s.studentId === 'u1');
-    const u2Breakdown = q1Metrics?.studentBreakdown.find((s) => s.studentId === 'u2');
+    const u1Breakdown = q1Metrics?.studentBreakdown?.find((s) => s.studentId === 'u1');
+    const u2Breakdown = q1Metrics?.studentBreakdown?.find((s) => s.studentId === 'u2');
     expect(u1Breakdown?.hasRapidGuess).toBe(true);
     expect(u2Breakdown?.hasRapidGuess).toBe(false);
   });
@@ -214,8 +214,8 @@ describe('contentAnalytics (SPEC-009 - TDD Fase Vermelha)', () => {
     const q1 = result.contentAnalytics?.questions.find((q) => q.questionId === 'q1');
 
     expect(q1?.topErrors).toHaveLength(2);
-    expect(q1?.topErrors[0].count).toBe(2);
-    expect(q1?.topErrors[0].percentage).toBe(66.7);
+    expect(q1?.topErrors?.[0].count).toBe(2);
+    expect(q1?.topErrors?.[0].percentage).toBe(66.7);
   });
 });
 
