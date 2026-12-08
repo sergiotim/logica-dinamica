@@ -259,6 +259,13 @@ export interface StudentDetailData {
   fases: StudentPhaseDetail[];
 }
 
+export interface PaginationMeta {
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+}
+
 export interface StudentAnalyticsOverviewData {
   totalStudents: number;
   mediaConclusaoTurma: number;
@@ -281,6 +288,19 @@ export interface QuestionStudentBreakdownItem {
   tentativasTotal: number;
   ultimaResposta: unknown;
   hasRapidGuess: boolean;
+}
+
+export type ContentQuestionLens = 'mais_dificeis' | 'mais_faceis' | 'gargalos' | 'ordem_curso';
+
+export interface ContentAnalyticsQueryOptions {
+  phasePage?: number;
+  phasePageSize?: number;
+  questionPage?: number;
+  questionPageSize?: number;
+  phaseId?: string | null;
+  lens?: ContentQuestionLens;
+  type?: string;
+  search?: string;
 }
 
 export interface QuestionAnalyticsItem {
@@ -309,6 +329,12 @@ export interface QuestionAnalyticsItem {
   rapidGuessCount: number;
   difficultyScore: number;
   difficultyLevel: DifficultyLevel;
+  topErrors?: CommonErrorItem[];
+  studentBreakdown?: QuestionStudentBreakdownItem[];
+}
+
+export interface QuestionDetailData {
+  question: QuestionAnalyticsItem;
   topErrors: CommonErrorItem[];
   studentBreakdown: QuestionStudentBreakdownItem[];
 }
@@ -344,6 +370,8 @@ export interface ContentAnalyticsOverviewData {
   criticalQuestion: QuestionAnalyticsItem | null;
   phases: PhaseAnalyticsSummaryItem[];
   questions: QuestionAnalyticsItem[];
+  phasesPagination?: PaginationMeta;
+  questionsPagination?: PaginationMeta;
 }
 
 

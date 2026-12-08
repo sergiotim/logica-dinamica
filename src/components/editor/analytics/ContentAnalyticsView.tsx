@@ -131,6 +131,9 @@ export function deriveFallbackContentAnalytics(
         } else {
           qEntry.notStartedCount++;
         }
+        if (!qEntry.studentBreakdown) {
+          qEntry.studentBreakdown = [];
+        }
         qEntry.studentBreakdown.push({
           studentId: st.id,
           name: st.name,

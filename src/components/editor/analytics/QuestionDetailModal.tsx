@@ -101,6 +101,8 @@ export const QuestionDetailModal: React.FC<QuestionDetailModalProps> = ({
   if (!isOpen || !question) return null;
 
   const diffBadge = DIFFICULTY_BADGE[question.difficultyLevel] || DIFFICULTY_BADGE.facil;
+  const topErrors = question.topErrors ?? [];
+  const studentBreakdown = question.studentBreakdown ?? [];
 
   return (
     <div
@@ -230,13 +232,13 @@ export const QuestionDetailModal: React.FC<QuestionDetailModalProps> = ({
               </span>
             </div>
 
-            {question.topErrors.length === 0 ? (
+            {topErrors.length === 0 ? (
               <div className="p-6 bg-base border border-border-subtle rounded-xl text-center text-xs text-text-muted">
                 Nenhuma resposta incorreta registrada para esta questão até o momento.
               </div>
             ) : (
               <div className="space-y-2.5">
-                {question.topErrors.map((err, idx) => {
+                {topErrors.map((err, idx) => {
                   const formatted = formatSubmittedAnswer(err.answer);
                   return (
                     <div
@@ -276,13 +278,13 @@ export const QuestionDetailModal: React.FC<QuestionDetailModalProps> = ({
               </span>
             </div>
 
-            {question.studentBreakdown.length === 0 ? (
+            {studentBreakdown.length === 0 ? (
               <div className="p-6 bg-base border border-border-subtle rounded-xl text-center text-xs text-text-muted">
                 Nenhum estudante registrado para esta questão.
               </div>
             ) : (
               <div className="space-y-2.5">
-                {question.studentBreakdown.map((st) => {
+                {studentBreakdown.map((st) => {
                   const statusCfg =
                     STUDENT_STATUS_BADGE[st.status] || STUDENT_STATUS_BADGE.nao_iniciada;
                   const lastAns = formatSubmittedAnswer(st.ultimaResposta);
