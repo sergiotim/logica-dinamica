@@ -21,6 +21,7 @@ import type {
   PaginationMeta,
   ContentQuestionLens,
   ContentAnalyticsQueryOptions,
+  QuestionDetailData,
 } from '@/types';
 import { Prisma } from '@prisma/client';
 import type { QuestionType } from '@prisma/client';
@@ -1404,4 +1405,211 @@ export async function getContentAnalyticsOverview(
     aggregateRows,
     options
   );
+}
+
+/**
+ * Busca detalhamento sob demanda de uma única questão (Top 5 erros e breakdown por aluno)
+ */
+export async function getQuestionDetailAnalytics(
+  questionId: string
+): Promise<QuestionDetailData> {
+  const question = await prisma.question.findUnique({
+    where: { id: questionId },
+    include: {
+      phase: {
+        select: {
+          id: true,
+          title: true,
+          order: true,
+        },
+      },
+    },
+  });
+
+  if (!question) {
+    throw new Error(`Questão não encontrada para o id: ${questionId}`);
+  }
+
+  const [rawStudents, qSubs] = await Promise.all([
+    prisma.user.findMany({
+      where: { role: 'STUDENT' },
+      select: { id: true, name: true, email: true },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.submission.findMany({
+      where: { questionId },
+      orderBy: { createdAt: 'asc' },
+    }),
+  ]);
+
+  const students = rawStudents.filter((s) => !isPreviewUserEmail(s.email));
+  const totalStudents = students.length;
+
+  let attemptedCount = 0;
+  let resolvedCount = 0;
+  let firstTryCount = 0;
+  let completedWithErrorsCount = 0;
+  let stuckCount = 0;
+  let notStartedCount = 0;
+  let sumAttemptsToSuccess = 0;
+  let rapidGuessCount = 0;
+
+  const subsByUser = new Map<string, typeof qSubs>();
+  for (const sub of qSubs) {
+    const list = subsByUser.get(sub.userId) || [];
+    list.push(sub);
+    subsByUser.set(sub.userId, list);
+  }
+
+  const studentBreakdown: QuestionStudentBreakdownItem[] = students.map((student) => {
+    const studentQSubs = subsByUser.get(student.id) || [];
+    const tentativasTotal = studentQSubs.length;
+    const errosCount = studentQSubs.filter((s) => !s.isCorrect).length;
+    const firstCorrectIdx = studentQSubs.findIndex((s) => s.isCorrect);
+    const isResolved = firstCorrectIdx !== -1;
+    const ultimaResposta =
+      studentQSubs.length > 0 ? studentQSubs[studentQSubs.length - 1].answer : null;
+
+    let status: QuestionStudentStatus = 'nao_iniciada';
+    if (isResolved && errosCount === 0) {
+      status = 'de_primeira';
+      attemptedCount++;
+      resolvedCount++;
+      firstTryCount++;
+      sumAttemptsToSuccess += firstCorrectIdx + 1;
+    } else if (isResolved && errosCount > 0) {
+      status = 'com_dificuldade';
+      attemptedCount++;
+      resolvedCount++;
+      completedWithErrorsCount++;
+      sumAttemptsToSuccess += firstCorrectIdx + 1;
+    } else if (!isResolved && errosCount > 0) {
+      status = 'pendente_com_erros';
+      attemptedCount++;
+      stuckCount++;
+    } else {
+      notStartedCount++;
+    }
+
+    let hasRapidGuess = false;
+    for (let i = 1; i < studentQSubs.length; i++) {
+      const prev = studentQSubs[i - 1];
+      const curr = studentQSubs[i];
+      if (!prev.isCorrect && prev.createdAt && curr.createdAt) {
+        const prevTime = new Date(prev.createdAt).getTime();
+        const currTime = new Date(curr.createdAt).getTime();
+        const deltaMs = currTime - prevTime;
+        if (!Number.isNaN(deltaMs) && deltaMs >= 0 && deltaMs < 5000) {
+          hasRapidGuess = true;
+          break;
+        }
+      }
+    }
+    if (hasRapidGuess) {
+      rapidGuessCount++;
+    }
+
+    return {
+      studentId: student.id,
+      name: student.name || 'Estudante sem nome',
+      email: student.email || '',
+      status,
+      errosCount,
+      tentativasTotal,
+      ultimaResposta,
+      hasRapidGuess,
+    };
+  });
+
+  studentBreakdown.sort(
+    (a, b) =>
+      STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status] ||
+      b.errosCount - a.errosCount ||
+      a.name.localeCompare(b.name)
+  );
+
+  const studentIdsSet = new Set(students.map((s) => s.id));
+  const studentSubs = qSubs.filter((s) => studentIdsSet.has(s.userId));
+  const totalAttempts = studentSubs.length;
+  const wrongSubs = studentSubs.filter((s) => !s.isCorrect);
+  const totalErrors = wrongSubs.length;
+
+  const completionRate =
+    totalStudents > 0 ? Number(((resolvedCount / totalStudents) * 100).toFixed(1)) : 0;
+  const firstTryRate =
+    attemptedCount > 0 ? Number(((firstTryCount / attemptedCount) * 100).toFixed(1)) : 0;
+  const stuckRate =
+    attemptedCount > 0 ? Number(((stuckCount / attemptedCount) * 100).toFixed(1)) : 0;
+  const failureRate =
+    totalAttempts > 0 ? Number(((totalErrors / totalAttempts) * 100).toFixed(1)) : 0;
+  const avgAttemptsToSuccess =
+    resolvedCount > 0 ? Number((sumAttemptsToSuccess / resolvedCount).toFixed(1)) : 0;
+
+  const difficultyScore =
+    attemptedCount > 0
+      ? Math.round(0.4 * (100 - firstTryRate) + 0.4 * failureRate + 0.2 * stuckRate)
+      : 0;
+  const difficultyLevel =
+    attemptedCount > 0
+      ? classifyDifficultyLevel(difficultyScore, stuckRate, stuckCount)
+      : 'facil';
+
+  const errorCountMap = new Map<string, { answer: unknown; count: number }>();
+  for (const sub of wrongSubs) {
+    const key = typeof sub.answer === 'string' ? sub.answer : JSON.stringify(sub.answer);
+    const existing = errorCountMap.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      errorCountMap.set(key, { answer: sub.answer, count: 1 });
+    }
+  }
+
+  const topErrors: CommonErrorItem[] =
+    totalErrors > 0
+      ? Array.from(errorCountMap.values())
+          .map((item) => ({
+            answer: item.answer,
+            count: item.count,
+            percentage: Number(((item.count / totalErrors) * 100).toFixed(1)),
+          }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 5)
+      : [];
+
+  const qItem: QuestionAnalyticsItem = {
+    questionId: question.id,
+    phaseId: question.phaseId,
+    phaseTitle: question.phase?.title || '',
+    phaseOrder: question.phase?.order ?? 0,
+    questionOrder: question.order ?? 0,
+    enunciado: question.enunciado,
+    topico: question.topic,
+    tipo: question.type.toLowerCase(),
+    totalStudents,
+    attemptedCount,
+    resolvedCount,
+    firstTryCount,
+    completedWithErrorsCount,
+    stuckCount,
+    notStartedCount,
+    completionRate,
+    firstTryRate,
+    failureRate,
+    stuckRate,
+    avgAttemptsToSuccess,
+    totalAttempts,
+    totalErrors,
+    rapidGuessCount,
+    difficultyScore,
+    difficultyLevel,
+    topErrors,
+    studentBreakdown,
+  };
+
+  return {
+    question: qItem,
+    topErrors,
+    studentBreakdown,
+  };
 }
