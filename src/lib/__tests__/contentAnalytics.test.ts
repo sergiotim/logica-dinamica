@@ -1,10 +1,13 @@
 /**
  * @file contentAnalytics.test.ts
  * @description Testes unitários do motor de analytics de conteúdo e dificuldade (TDD - Fase Vermelha)
- * SPEC: content-analytics-spec.md — [SPEC-009]
+ * SPEC: content-analytics-spec.md — [SPEC-009] & Issue #15
  */
 
-import { getStudentAnalyticsOverview } from '@/lib/analytics';
+import {
+  getContentAnalyticsOverview,
+  getQuestionDetailAnalytics,
+} from '@/lib/analytics';
 import { prisma } from '@/lib/prisma';
 
 // Mock do Prisma Neon PostgreSQL
@@ -19,203 +22,481 @@ jest.mock('@/lib/prisma', () => ({
       findUnique: jest.fn(),
     },
     question: {
+      findUnique: jest.fn(),
       findMany: jest.fn(),
       count: jest.fn(),
     },
     submission: {
       findMany: jest.fn(),
     },
+    $queryRaw: jest.fn(),
   },
 }));
 
-describe('contentAnalytics (SPEC-009 - TDD Fase Vermelha)', () => {
+describe('contentAnalytics (SPEC-009 / Issue #15 - TDD Fase Vermelha)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
-  it('deve retornar estrutura contentAnalytics com métricas globais de fases e questões', async () => {
-    (prisma.user.findMany as jest.Mock).mockResolvedValue([
-      { id: 'aluno-1', name: 'Alice', email: 'alice@faculdade.edu', role: 'STUDENT', image: null },
-      { id: 'aluno-2', name: 'Bob', email: 'bob@faculdade.edu', role: 'STUDENT', image: null },
-    ]);
+  describe('getContentAnalyticsOverview()', () => {
+    it('deve calcular métricas de fases e questões usando agregados SQL ($queryRaw) sem chamar prisma.submission.findMany', async () => {
+      (prisma.user.count as jest.Mock).mockResolvedValue(3);
 
-    (prisma.phase.findMany as jest.Mock).mockResolvedValue([
-      {
-        id: 'fase-1',
-        title: 'Introdução à Lógica',
+      (prisma.phase.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'fase-1',
+          title: 'Dedução',
+          icon: 'Network',
+          order: 0,
+          questions: [
+            {
+              id: 'q1',
+              phaseId: 'fase-1',
+              type: 'FORMALIZACAO',
+              topic: 'Condicional',
+              enunciado: 'Se chove, molha',
+              order: 0,
+            },
+          ],
+        },
+      ]);
+
+      // 3 estudantes:
+      // u1: acertou de 1ª (1 tentativa)
+      // u2: errou 1 vez e acertou depois (2 tentativas)
+      // u3: errou 2 vezes com intervalo < 5s e não acertou (travado + chute rápido)
+      (prisma.$queryRaw as jest.Mock).mockResolvedValue([
+        {
+          questionId: 'q1',
+          attemptedCount: 3,
+          resolvedCount: 2,
+          firstTryCount: 1,
+          completedWithErrorsCount: 1,
+          stuckCount: 1,
+          totalAttempts: 5,
+          totalErrors: 3,
+          sumAttemptsToSuccess: 3,
+          rapidGuessCount: 1,
+        },
+      ]);
+
+      const result = await getContentAnalyticsOverview();
+
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(prisma.submission.findMany).not.toHaveBeenCalled();
+
+      expect(result.totalQuestionsActive).toBe(1);
+      expect(result.globalFirstTryRate).toBe(50);
+      expect(result.phases).toHaveLength(1);
+      expect(result.questions).toHaveLength(1);
+
+      const q1 = result.questions[0];
+      expect(q1.questionId).toBe('q1');
+      expect(q1.totalStudents).toBe(3);
+      expect(q1.attemptedCount).toBe(3);
+      expect(q1.firstTryCount).toBe(1);
+      expect(q1.completedWithErrorsCount).toBe(1);
+      expect(q1.stuckCount).toBe(1);
+      expect(q1.resolvedCount).toBe(2);
+      expect(q1.firstTryRate).toBe(33.3);
+      expect(q1.stuckRate).toBe(33.3);
+      expect(q1.avgAttemptsToSuccess).toBe(1.5);
+      expect(q1.rapidGuessCount).toBe(1);
+
+      // Contrato leve: topErrors e studentBreakdown devem ser omitidos no overview
+      expect(q1.topErrors).toBeUndefined();
+      expect(q1.studentBreakdown).toBeUndefined();
+      expect(result.criticalQuestion?.topErrors).toBeUndefined();
+      expect(result.criticalQuestion?.studentBreakdown).toBeUndefined();
+    });
+
+    it('deve identificar corretamente hardestPhase, easiestPhase, criticalQuestion e omitir detalhes pesados', async () => {
+      (prisma.user.count as jest.Mock).mockResolvedValue(2);
+
+      (prisma.phase.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'fase-facil',
+          title: 'Fase Fácil',
+          icon: 'Network',
+          order: 0,
+          questions: [
+            {
+              id: 'q1',
+              phaseId: 'fase-facil',
+              type: 'FORMALIZACAO',
+              topic: 'Facil',
+              enunciado: 'E1',
+              order: 0,
+            },
+          ],
+        },
+        {
+          id: 'fase-dificil',
+          title: 'Fase Difícil',
+          icon: 'Table2',
+          order: 1,
+          questions: [
+            {
+              id: 'q2',
+              phaseId: 'fase-dificil',
+              type: 'TABELA_VERDADE',
+              topic: 'Dificil',
+              enunciado: 'E2',
+              order: 0,
+            },
+          ],
+        },
+      ]);
+
+      (prisma.$queryRaw as jest.Mock).mockResolvedValue([
+        {
+          questionId: 'q1',
+          attemptedCount: 2,
+          resolvedCount: 2,
+          firstTryCount: 2,
+          completedWithErrorsCount: 0,
+          stuckCount: 0,
+          totalAttempts: 2,
+          totalErrors: 0,
+          sumAttemptsToSuccess: 2,
+          rapidGuessCount: 0,
+        },
+        {
+          questionId: 'q2',
+          attemptedCount: 2,
+          resolvedCount: 0,
+          firstTryCount: 0,
+          completedWithErrorsCount: 0,
+          stuckCount: 2,
+          totalAttempts: 6,
+          totalErrors: 6,
+          sumAttemptsToSuccess: 0,
+          rapidGuessCount: 1,
+        },
+      ]);
+
+      const result = await getContentAnalyticsOverview();
+
+      expect(prisma.submission.findMany).not.toHaveBeenCalled();
+      expect(result.hardestPhase?.phaseId).toBe('fase-dificil');
+      expect(result.easiestPhase?.phaseId).toBe('fase-facil');
+      expect(result.criticalQuestion?.questionId).toBe('q2');
+      expect(result.criticalQuestion?.difficultyLevel).toBe('critica');
+      expect(result.globalFirstTryRate).toBe(100);
+
+      for (const q of result.questions) {
+        expect(q.topErrors).toBeUndefined();
+        expect(q.studentBreakdown).toBeUndefined();
+      }
+      expect(result.criticalQuestion?.topErrors).toBeUndefined();
+      expect(result.criticalQuestion?.studentBreakdown).toBeUndefined();
+    });
+
+    it('deve paginar fases e questões corretamente e retornar phasesPagination e questionsPagination', async () => {
+      (prisma.user.count as jest.Mock).mockResolvedValue(10);
+
+      // 8 fases, com 2 questões cada (16 questões no total)
+      const mockPhases = Array.from({ length: 8 }, (_, pIdx) => ({
+        id: `fase-${pIdx + 1}`,
+        title: `Fase ${pIdx + 1}`,
         icon: 'Network',
-        order: 0,
+        order: pIdx,
         questions: [
-          { id: 'q1', type: 'FORMALIZACAO', topic: 'Proposições', enunciado: 'Formalize P', order: 0 },
+          {
+            id: `q-${pIdx + 1}-1`,
+            phaseId: `fase-${pIdx + 1}`,
+            type: 'FORMALIZACAO',
+            topic: `Tópico ${pIdx + 1}`,
+            enunciado: `Enunciado ${pIdx + 1}.1`,
+            order: 0,
+          },
+          {
+            id: `q-${pIdx + 1}-2`,
+            phaseId: `fase-${pIdx + 1}`,
+            type: 'TABELA_VERDADE',
+            topic: `Tópico ${pIdx + 1}`,
+            enunciado: `Enunciado ${pIdx + 1}.2`,
+            order: 1,
+          },
         ],
-      },
-    ]);
+      }));
 
-    (prisma.submission.findMany as jest.Mock).mockResolvedValue([
-      { id: 's1', userId: 'aluno-1', questionId: 'q1', isCorrect: true, answer: 'P', createdAt: new Date('2026-10-18T10:00:00Z') },
-      { id: 's2', userId: 'aluno-2', questionId: 'q1', isCorrect: false, answer: 'Q', createdAt: new Date('2026-10-18T10:05:00Z') },
-    ]);
+      (prisma.phase.findMany as jest.Mock).mockResolvedValue(mockPhases);
+      (prisma.$queryRaw as jest.Mock).mockResolvedValue([]);
 
-    const result = await getStudentAnalyticsOverview();
+      const result = await getContentAnalyticsOverview({
+        phasePage: 2,
+        phasePageSize: 6,
+        questionPage: 2,
+        questionPageSize: 10,
+      });
 
-    expect(result.contentAnalytics).toBeDefined();
-    expect(result.contentAnalytics?.totalQuestionsActive).toBe(1);
-    expect(result.contentAnalytics?.phases).toHaveLength(1);
-    expect(result.contentAnalytics?.questions).toHaveLength(1);
+      expect(prisma.submission.findMany).not.toHaveBeenCalled();
+
+      // Fases: página 2 de 6 por página em 8 fases -> 2 itens
+      expect(result.phases).toHaveLength(2);
+      expect(result.phasesPagination).toEqual({
+        page: 2,
+        pageSize: 6,
+        totalItems: 8,
+        totalPages: 2,
+      });
+
+      // Questões: página 2 de 10 por página em 16 questões -> 6 itens
+      expect(result.questions).toHaveLength(6);
+      expect(result.questionsPagination).toEqual({
+        page: 2,
+        pageSize: 10,
+        totalItems: 16,
+        totalPages: 2,
+      });
+    });
+
+    it('deve aplicar filtros (phaseId, lens, type, search) na listagem paginada de questões', async () => {
+      (prisma.user.count as jest.Mock).mockResolvedValue(2);
+
+      (prisma.phase.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'fase-1',
+          title: 'Proposições',
+          icon: 'Network',
+          order: 0,
+          questions: [
+            {
+              id: 'q1',
+              phaseId: 'fase-1',
+              type: 'FORMALIZACAO',
+              topic: 'Conectivos',
+              enunciado: 'Formalize conjunção',
+              order: 0,
+            },
+            {
+              id: 'q2',
+              phaseId: 'fase-1',
+              type: 'TABELA_VERDADE',
+              topic: 'Tabelas',
+              enunciado: 'Monte a tabela da conjunção',
+              order: 1,
+            },
+          ],
+        },
+        {
+          id: 'fase-2',
+          title: 'Predicados',
+          icon: 'Brain',
+          order: 1,
+          questions: [
+            {
+              id: 'q3',
+              phaseId: 'fase-2',
+              type: 'FORMALIZACAO',
+              topic: 'Quantificadores',
+              enunciado: 'Formalize todo aluno',
+              order: 0,
+            },
+          ],
+        },
+      ]);
+
+      (prisma.$queryRaw as jest.Mock).mockResolvedValue([
+        {
+          questionId: 'q1',
+          attemptedCount: 2,
+          resolvedCount: 1,
+          firstTryCount: 0,
+          completedWithErrorsCount: 1,
+          stuckCount: 1,
+          totalAttempts: 4,
+          totalErrors: 3,
+          sumAttemptsToSuccess: 2,
+          rapidGuessCount: 0,
+        },
+      ]);
+
+      const result = await getContentAnalyticsOverview({
+        phasePage: 1,
+        phasePageSize: 6,
+        questionPage: 1,
+        questionPageSize: 10,
+        phaseId: 'fase-1',
+        lens: 'gargalos',
+        type: 'FORMALIZACAO',
+        search: 'conjunção',
+      });
+
+      expect(result.questions).toHaveLength(1);
+      expect(result.questions[0].questionId).toBe('q1');
+      expect(result.questionsPagination).toEqual({
+        page: 1,
+        pageSize: 10,
+        totalItems: 1,
+        totalPages: 1,
+      });
+    });
   });
 
-  it('deve calcular corretamente a taxa de acerto de 1ª tentativa e taxa de gargalo (alunos travados) da questão', async () => {
-    // 3 estudantes:
-    // Aluno 1: acertou q1 de primeira
-    // Aluno 2: errou q1 uma vez e acertou depois
-    // Aluno 3: errou q1 duas vezes e não acertou (travado)
-    (prisma.user.findMany as jest.Mock).mockResolvedValue([
-      { id: 'u1', name: 'User 1', email: 'u1@test.com', role: 'STUDENT', image: null },
-      { id: 'u2', name: 'User 2', email: 'u2@test.com', role: 'STUDENT', image: null },
-      { id: 'u3', name: 'User 3', email: 'u3@test.com', role: 'STUDENT', image: null },
-    ]);
+  describe('getQuestionDetailAnalytics(questionId)', () => {
+    it('deve lançar erro "Questão não encontrada" quando o ID não existir', async () => {
+      (prisma.question.findUnique as jest.Mock).mockResolvedValue(null);
 
-    (prisma.phase.findMany as jest.Mock).mockResolvedValue([
-      {
-        id: 'fase-1',
-        title: 'Dedução',
-        icon: 'Network',
+      await expect(getQuestionDetailAnalytics('inexistente')).rejects.toThrow(
+        'Questão não encontrada'
+      );
+      expect(prisma.question.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'inexistente' },
+        })
+      );
+      expect(prisma.submission.findMany).not.toHaveBeenCalled();
+    });
+
+    it('deve buscar apenas submissões da questão, calcular topErrors (Top 5) e ordenar studentBreakdown por prioridade com hasRapidGuess', async () => {
+      (prisma.question.findUnique as jest.Mock).mockResolvedValue({
+        id: 'q1',
+        phaseId: 'fase-1',
+        type: 'TABELA_VERDADE',
+        topic: 'Conectivos',
+        enunciado: 'Resolva P ∧ Q',
         order: 0,
-        questions: [
-          { id: 'q1', type: 'FORMALIZACAO', topic: 'Condicional', enunciado: 'Se chove, molha', order: 0 },
-        ],
-      },
-    ]);
+        phase: {
+          id: 'fase-1',
+          title: 'Tabela-Verdade',
+          order: 0,
+        },
+      });
 
-    (prisma.submission.findMany as jest.Mock).mockResolvedValue([
-      { id: 's1', userId: 'u1', questionId: 'q1', isCorrect: true, answer: 'P -> Q', createdAt: new Date('2026-10-18T10:00:00Z') },
-      { id: 's2', userId: 'u2', questionId: 'q1', isCorrect: false, answer: 'P ^ Q', createdAt: new Date('2026-10-18T10:01:00Z') },
-      { id: 's3', userId: 'u2', questionId: 'q1', isCorrect: true, answer: 'P -> Q', createdAt: new Date('2026-10-18T10:02:00Z') },
-      { id: 's4', userId: 'u3', questionId: 'q1', isCorrect: false, answer: 'Q -> P', createdAt: new Date('2026-10-18T10:03:00Z') },
-      { id: 's5', userId: 'u3', questionId: 'q1', isCorrect: false, answer: 'P v Q', createdAt: new Date('2026-10-18T10:04:00Z') },
-    ]);
+      // 4 estudantes para cobrir os 4 status de prioridade
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([
+        { id: 'u-de-primeira', name: 'Ana', email: 'ana@test.com', role: 'STUDENT', image: null },
+        { id: 'u-nao-iniciada', name: 'Bruno', email: 'bruno@test.com', role: 'STUDENT', image: null },
+        { id: 'u-com-dificuldade', name: 'Carla', email: 'carla@test.com', role: 'STUDENT', image: null },
+        { id: 'u-pendente', name: 'Daniel', email: 'daniel@test.com', role: 'STUDENT', image: null },
+      ]);
 
-    const result = await getStudentAnalyticsOverview();
-    const q1Metrics = result.contentAnalytics?.questions.find((q) => q.questionId === 'q1');
+      // Submissões apenas da questão q1:
+      // - Daniel (pendente_com_erros): 2 erros com intervalo de 2s (hasRapidGuess: true)
+      // - Carla (com_dificuldade): 4 erros distintos + 1 acerto (intervalo >= 15s, hasRapidGuess: false)
+      // - Ana (de_primeira): 1 acerto
+      // - Bruno (nao_iniciada): sem submissões
+      // Total de 6 erros distintos (ou agrupados) para testar Top 5 e formatação de array/objeto
+      (prisma.submission.findMany as jest.Mock).mockResolvedValue([
+        // Daniel: 2 erros iguais (array) em 2s
+        {
+          id: 's1',
+          userId: 'u-pendente',
+          questionId: 'q1',
+          isCorrect: false,
+          answer: ['V', 'V', 'F'],
+          createdAt: new Date('2026-10-18T10:00:00.000Z'),
+        },
+        {
+          id: 's2',
+          userId: 'u-pendente',
+          questionId: 'q1',
+          isCorrect: false,
+          answer: ['V', 'V', 'F'],
+          createdAt: new Date('2026-10-18T10:00:02.000Z'),
+        },
+        // Carla: 5 erros diferentes (incluindo objeto) + 1 acerto
+        {
+          id: 's3',
+          userId: 'u-com-dificuldade',
+          questionId: 'q1',
+          isCorrect: false,
+          answer: { p1: 'P', c: 'Q' },
+          createdAt: new Date('2026-10-18T10:01:00.000Z'),
+        },
+        {
+          id: 's4',
+          userId: 'u-com-dificuldade',
+          questionId: 'q1',
+          isCorrect: false,
+          answer: ['F', 'F', 'F'],
+          createdAt: new Date('2026-10-18T10:01:20.000Z'),
+        },
+        {
+          id: 's5',
+          userId: 'u-com-dificuldade',
+          questionId: 'q1',
+          isCorrect: false,
+          answer: ['F', 'V', 'F'],
+          createdAt: new Date('2026-10-18T10:01:40.000Z'),
+        },
+        {
+          id: 's6',
+          userId: 'u-com-dificuldade',
+          questionId: 'q1',
+          isCorrect: false,
+          answer: ['V', 'F', 'V'],
+          createdAt: new Date('2026-10-18T10:02:00.000Z'),
+        },
+        {
+          id: 's7',
+          userId: 'u-com-dificuldade',
+          questionId: 'q1',
+          isCorrect: false,
+          answer: 'ERRO_5',
+          createdAt: new Date('2026-10-18T10:02:20.000Z'),
+        },
+        {
+          id: 's8',
+          userId: 'u-com-dificuldade',
+          questionId: 'q1',
+          isCorrect: true,
+          answer: ['V', 'F', 'F'],
+          createdAt: new Date('2026-10-18T10:02:40.000Z'),
+        },
+        // Ana: acerto de primeira
+        {
+          id: 's9',
+          userId: 'u-de-primeira',
+          questionId: 'q1',
+          isCorrect: true,
+          answer: ['V', 'F', 'F'],
+          createdAt: new Date('2026-10-18T10:03:00.000Z'),
+        },
+      ]);
 
-    expect(q1Metrics).toBeDefined();
-    expect(q1Metrics?.totalStudents).toBe(3);
-    expect(q1Metrics?.attemptedCount).toBe(3);
-    expect(q1Metrics?.firstTryCount).toBe(1);
-    expect(q1Metrics?.completedWithErrorsCount).toBe(1);
-    expect(q1Metrics?.stuckCount).toBe(1);
-    expect(q1Metrics?.resolvedCount).toBe(2);
-    // firstTryRate: 1 de 3 tentaram = 33.3%
-    expect(q1Metrics?.firstTryRate).toBe(33.3);
-    // stuckRate: 1 de 3 tentaram = 33.3%
-    expect(q1Metrics?.stuckRate).toBe(33.3);
-    // avgAttemptsToSuccess: u1 levou 1 tent, u2 levou 2 tent. Média = (1 + 2)/2 = 1.5
-    expect(q1Metrics?.avgAttemptsToSuccess).toBe(1.5);
-  });
+      const detail = await getQuestionDetailAnalytics('q1');
 
-  it('deve detectar "chute rápido" (tentativas consecutivas incorretas com intervalo < 5 segundos)', async () => {
-    (prisma.user.findMany as jest.Mock).mockResolvedValue([
-      { id: 'u1', name: 'User 1', email: 'u1@test.com', role: 'STUDENT', image: null },
-      { id: 'u2', name: 'User 2', email: 'u2@test.com', role: 'STUDENT', image: null },
-    ]);
+      expect(prisma.question.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'q1' },
+        })
+      );
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { role: 'STUDENT' },
+        })
+      );
+      expect(prisma.submission.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { questionId: 'q1' },
+        })
+      );
 
-    (prisma.phase.findMany as jest.Mock).mockResolvedValue([
-      {
-        id: 'fase-1',
-        title: 'Fase 1',
-        icon: 'Network',
-        order: 0,
-        questions: [{ id: 'q1', type: 'FORMALIZACAO', topic: 'Topico', enunciado: 'Enunciado', order: 0 }],
-      },
-    ]);
+      // Top 5 erros (havia 6 respostas incorretas distintas)
+      expect(detail.topErrors).toHaveLength(5);
+      expect(detail.topErrors[0].count).toBe(2);
+      // 2 de 7 erros totais = 28.6%
+      expect(detail.topErrors[0].percentage).toBe(28.6);
+      expect(detail.topErrors[0].answer).toEqual(['V', 'V', 'F']);
 
-    // u1 errou com intervalo de 2 segundos (chute rápido!)
-    // u2 errou com intervalo de 15 segundos (pensou antes de tentar de novo)
-    (prisma.submission.findMany as jest.Mock).mockResolvedValue([
-      { id: 's1', userId: 'u1', questionId: 'q1', isCorrect: false, answer: 'A', createdAt: new Date('2026-10-18T10:00:00.000Z') },
-      { id: 's2', userId: 'u1', questionId: 'q1', isCorrect: false, answer: 'B', createdAt: new Date('2026-10-18T10:00:02.000Z') },
-      { id: 's3', userId: 'u2', questionId: 'q1', isCorrect: false, answer: 'C', createdAt: new Date('2026-10-18T10:00:00.000Z') },
-      { id: 's4', userId: 'u2', questionId: 'q1', isCorrect: false, answer: 'D', createdAt: new Date('2026-10-18T10:00:15.000Z') },
-    ]);
+      // Priorização de status: pendente_com_erros -> com_dificuldade -> de_primeira -> nao_iniciada
+      expect(detail.studentBreakdown.map((s) => s.status)).toEqual([
+        'pendente_com_erros',
+        'com_dificuldade',
+        'de_primeira',
+        'nao_iniciada',
+      ]);
 
-    const result = await getStudentAnalyticsOverview();
-    const q1Metrics = result.contentAnalytics?.questions.find((q) => q.questionId === 'q1');
+      const daniel = detail.studentBreakdown.find((s) => s.studentId === 'u-pendente');
+      const carla = detail.studentBreakdown.find((s) => s.studentId === 'u-com-dificuldade');
+      expect(daniel?.hasRapidGuess).toBe(true);
+      expect(carla?.hasRapidGuess).toBe(false);
 
-    expect(q1Metrics?.rapidGuessCount).toBe(1);
-    const u1Breakdown = q1Metrics?.studentBreakdown.find((s) => s.studentId === 'u1');
-    const u2Breakdown = q1Metrics?.studentBreakdown.find((s) => s.studentId === 'u2');
-    expect(u1Breakdown?.hasRapidGuess).toBe(true);
-    expect(u2Breakdown?.hasRapidGuess).toBe(false);
-  });
-
-  it('deve identificar corretamente a fase mais desafiadora, fase mais fluida e a questão crítica', async () => {
-    (prisma.user.findMany as jest.Mock).mockResolvedValue([
-      { id: 'u1', name: 'User 1', email: 'u1@test.com', role: 'STUDENT', image: null },
-    ]);
-
-    // Duas fases:
-    // Fase 1: questão q1 teve 100% de acerto de 1ª
-    // Fase 2: questão q2 teve 3 erros e 0 acertos (travado)
-    (prisma.phase.findMany as jest.Mock).mockResolvedValue([
-      {
-        id: 'fase-facil',
-        title: 'Fase Fácil',
-        icon: 'Network',
-        order: 0,
-        questions: [{ id: 'q1', type: 'FORMALIZACAO', topic: 'Facil', enunciado: 'E1', order: 0 }],
-      },
-      {
-        id: 'fase-dificil',
-        title: 'Fase Difícil',
-        icon: 'Table2',
-        order: 1,
-        questions: [{ id: 'q2', type: 'TABELA_VERDADE', topic: 'Dificil', enunciado: 'E2', order: 0 }],
-      },
-    ]);
-
-    (prisma.submission.findMany as jest.Mock).mockResolvedValue([
-      { id: 's1', userId: 'u1', questionId: 'q1', isCorrect: true, answer: 'P', createdAt: new Date('2026-10-18T10:00:00Z') },
-      { id: 's2', userId: 'u1', questionId: 'q2', isCorrect: false, answer: ['V'], createdAt: new Date('2026-10-18T10:01:00Z') },
-      { id: 's3', userId: 'u1', questionId: 'q2', isCorrect: false, answer: ['F'], createdAt: new Date('2026-10-18T10:02:00Z') },
-      { id: 's4', userId: 'u1', questionId: 'q2', isCorrect: false, answer: ['V'], createdAt: new Date('2026-10-18T10:03:00Z') },
-    ]);
-
-    const result = await getStudentAnalyticsOverview();
-    const content = result.contentAnalytics;
-
-    expect(content?.hardestPhase?.phaseId).toBe('fase-dificil');
-    expect(content?.easiestPhase?.phaseId).toBe('fase-facil');
-    expect(content?.criticalQuestion?.questionId).toBe('q2');
-    expect(content?.criticalQuestion?.difficultyLevel).toBe('critica');
-  });
-
-  it('deve agrupar topErrors formatando respostas de array e objeto sem falhar', async () => {
-    (prisma.user.findMany as jest.Mock).mockResolvedValue([
-      { id: 'u1', name: 'User 1', email: 'u1@test.com', role: 'STUDENT', image: null },
-    ]);
-
-    (prisma.phase.findMany as jest.Mock).mockResolvedValue([
-      {
-        id: 'fase-1',
-        title: 'Fase 1',
-        icon: 'Table2',
-        order: 0,
-        questions: [{ id: 'q1', type: 'TABELA_VERDADE', topic: 'Topico', enunciado: 'E1', order: 0 }],
-      },
-    ]);
-
-    (prisma.submission.findMany as jest.Mock).mockResolvedValue([
-      { id: 's1', userId: 'u1', questionId: 'q1', isCorrect: false, answer: ['V', 'V', 'F'], createdAt: new Date('2026-10-18T10:00:00Z') },
-      { id: 's2', userId: 'u1', questionId: 'q1', isCorrect: false, answer: ['V', 'V', 'F'], createdAt: new Date('2026-10-18T10:01:00Z') },
-      { id: 's3', userId: 'u1', questionId: 'q1', isCorrect: false, answer: ['F', 'F', 'F'], createdAt: new Date('2026-10-18T10:02:00Z') },
-    ]);
-
-    const result = await getStudentAnalyticsOverview();
-    const q1 = result.contentAnalytics?.questions.find((q) => q.questionId === 'q1');
-
-    expect(q1?.topErrors).toHaveLength(2);
-    expect(q1?.topErrors[0].count).toBe(2);
-    expect(q1?.topErrors[0].percentage).toBe(66.7);
+      expect(detail.question.questionId).toBe('q1');
+      expect(detail.question.rapidGuessCount).toBe(1);
+    });
   });
 });
-
