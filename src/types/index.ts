@@ -266,12 +266,47 @@ export interface PaginationMeta {
   totalPages: number;
 }
 
+export type StudentFilterStatus = 'todos' | 'em_andamento' | 'concluidos' | 'nao_iniciados';
+
+export type StudentSortField =
+  | 'name'
+  | 'porcentagemConcluida'
+  | 'totalErros'
+  | 'acertosDePrimeira'
+  | 'ultimaAtividade';
+
+export type AnalyticsSortDirection = 'asc' | 'desc';
+
+export interface StudentAnalyticsQueryOptions {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  status?: StudentFilterStatus;
+  sortField?: StudentSortField;
+  sortDirection?: AnalyticsSortDirection;
+  includeKpis?: boolean;
+}
+
+export type ContentQuestionLens = 'mais_dificeis' | 'mais_faceis' | 'gargalos' | 'ordem_curso';
+
+export interface ContentAnalyticsQueryOptions {
+  phasePage?: number;
+  phasePageSize?: number;
+  questionPage?: number;
+  questionPageSize?: number;
+  phaseId?: string | null;
+  lens?: ContentQuestionLens;
+  type?: string;
+  search?: string;
+}
+
 export interface StudentAnalyticsOverviewData {
   totalStudents: number;
   mediaConclusaoTurma: number;
   concluidosTotal: number;
   naoIniciadosTotal: number;
   students: StudentMetricItem[];
+  pagination?: PaginationMeta;
   contentAnalytics?: ContentAnalyticsOverviewData;
 }
 
@@ -288,19 +323,6 @@ export interface QuestionStudentBreakdownItem {
   tentativasTotal: number;
   ultimaResposta: unknown;
   hasRapidGuess: boolean;
-}
-
-export type ContentQuestionLens = 'mais_dificeis' | 'mais_faceis' | 'gargalos' | 'ordem_curso';
-
-export interface ContentAnalyticsQueryOptions {
-  phasePage?: number;
-  phasePageSize?: number;
-  questionPage?: number;
-  questionPageSize?: number;
-  phaseId?: string | null;
-  lens?: ContentQuestionLens;
-  type?: string;
-  search?: string;
 }
 
 export interface QuestionAnalyticsItem {
