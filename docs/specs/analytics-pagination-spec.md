@@ -1,74 +1,66 @@
-# [SPEC-009] Otimização de Performance, Paginação e Lazy Loading no Analytics dos Estudantes
+# [SPEC-010] Otimização de Performance, Paginação Server-Side e Lazy Loading no Analytics
 
 - **Autor(es):** Equipe Lógica Dinâmica
-- **Status:** Proposto / Em Especificação (v2.10.0)
+- **Status:** Implementado e Validado (Issue #15)
 - **Data de Criação:** 2026-10-18
-- **Target Release / Milestone:** v2.10.0
+- **Última Atualização:** 2026-12-08
+- **Target Release / Milestone:** v2.10.0 → Evolução Server-Side (Issue #15 / [ADR-004](../adr/adr-004-server-side-analytics-pagination-lazy-loading.md))
 
 ---
 
 ## 1. Visão Geral & Motivação
 
-### 1.1 Contexto e Diagnóstico do Problema
-Na versão v2.9.0 ([SPEC-007](file:///docs/specs/analytics-spec.md)), a rota `/editor/analytics` foi migrada para um modelo centrado no estudante, exibindo métricas individuais de progresso, repetições, erros e um modal de **"Raio-X do Estudante"** detalhando fase a fase e questão por questão.
+### 1.1 Contexto e Evolução Arquitetural
+Na versão v2.9.0 ([SPEC-007](./analytics-spec.md)), a rota `/editor/analytics` foi migrada para um modelo centrado no estudante, com métricas individuais e modal **"Raio-X do Estudante"**. Na primeira etapa da v2.10.0, introduziu-se paginação client-side em `StudentAnalyticsDashboard.tsx` e o endpoint `GET /api/analytics/students/[id]`.
 
-No entanto, à medida que mais estudantes interagem com o sistema e submetem tentativas (corretas e incorretas), a página passou a apresentar lentidão progressiva no carregamento inicial.
+Entretanto, com o aumento do volume de submissões e a introdução da aba **"Conteúdo & Dificuldade"** ([SPEC-009](./content-analytics-spec.md)), identificaram-se quatro gargalos combinados (detalhados no [ADR-004](../adr/adr-004-server-side-analytics-pagination-lazy-loading.md)):
 
-A investigação da arquitetura identificou três causas-raiz:
-
-1. **Eager Loading do Raio-X (Maior Gargalo):**
-   A função do servidor `getStudentAnalyticsOverview()` (`src/lib/analytics.ts`) constrói, para **cada estudante**, o array completo de `fases: StudentPhaseDetail[]`, contendo todas as questões ativas com enunciados, contadores de tentativas e respostas brutas em JSON (`ultimaResposta`).
-   - Em uma turma com 60 alunos e 30 questões, são mais de **1.800 nós estruturados** gerados e serializados no payload do Next.js (RSC Payload / HTML inicial).
-   - O professor só visualiza o Raio-X de **um estudante por vez** ao clicar em *"Ver Raio-X"*. Antecipar esses dados para toda a turma satura desnecessariamente a CPU do servidor, a transferência de rede e a memória do cliente.
-
-2. **Carga Irrestrita de Submissões:**
-   A consulta `prisma.submission.findMany({ where: { userId: { in: studentIds } } })` carrega a íntegra de milhares de registros de submissões em memória de uma só vez.
-
-3. **Sobrecarga do DOM:**
-   O componente cliente `StudentAnalyticsDashboard.tsx` renderiza todos os alunos simultaneamente em uma única tabela sem paginação, aumentando o tempo de pintura e interação inicial (*Total Blocking Time* e *First Contentful Paint*).
+1. **Carga irrestrita no RSC (`getStudentAnalyticsOverview`):** Leitura integral de `prisma.user.findMany` e `prisma.submission.findMany` no servidor a cada carregamento de `/editor/analytics`.
+2. **Lazy loading do Raio-X anulado:** `buildStudentMetricItem` continuava populando `fases` na listagem principal, inflando o payload inicial do RSC; além disso, `getStudentDetailAnalytics` não filtrava submissões por questões ativas.
+3. **Paginação apenas client-side:** Busca, filtro, ordenação e fatiamento em `StudentAnalyticsDashboard.tsx` dependiam do envio de toda a turma para o navegador.
+4. **Eager loading e ausência de paginação em `ContentAnalyticsView`:** A aba **"Conteúdo & Dificuldade"** era calculada na carga inicial mesmo sem ser aberta, renderizava todas as fases e questões sem paginação e incluía `topErrors` e `studentBreakdown` completos para cada questão.
 
 ### 1.2 Objetivos (Goals)
-- [ ] **Desacoplar o Raio-X da listagem principal (*Lazy Loading*):** A carga inicial do painel deve carregar somente as métricas sumarizadas da tabela. O histórico minucioso de fases e questões deve ser carregado sob demanda apenas quando o professor abrir o modal daquele estudante.
-- [ ] **Paginação na Tabela de Estudantes:** Implementar paginação com opções de `10`, `25` e `50` registros por página (padrão: `10`), acompanhada de navegação completa (Anterior, Próximo e números de página).
-- [ ] **Busca e Ordenação Instantâneas:** Manter a busca textual (nome/e-mail) e a ordenação por colunas ágeis e sem latência de rede no navegador.
-- [ ] **Reset Inteligente de Página:** Ao alterar o filtro de status ou digitar na busca, a paginação deve retornar automaticamente à página 1.
-- [ ] **Integridade dos KPIs Gerais:** Os 4 cartões de KPIs do topo (Total de Estudantes, Média de Conclusão, 100% Concluídos, Não Iniciados) devem continuar calculados com base na totalidade da turma matriculada.
-- [ ] **Feedback Visual Agradável:** Exibir indicador de carregamento (*skeleton* / *spinner*) ao abrir o Raio-X e controles de paginação responsivos e acessíveis no rodapé da tabela.
-- [ ] **Cobertura Completa de Testes (TDD):** Garantir que a suíte Jest/RTL cubra a navegação entre páginas, seletor de limite e o carregamento do modal.
+- [x] **Paginação Server-Side de Estudantes:** Carregar no RSC e em `GET /api/analytics/students` apenas os KPIs globais (quando solicitados) e a página atual (`page=1, pageSize=10`), com busca, filtro de status e ordenação executados no PostgreSQL.
+- [x] **Desacoplamento Real do Raio-X do Estudante:** Omitir `fases` da listagem principal e carregar o histórico sob demanda via `GET /api/analytics/students/[id]` (restrito a `activeQuestionIds`), com cache em memória no `StudentDetailModal`.
+- [x] **Lazy Loading Real da Aba Conteúdo & Dificuldade:** Não calcular nem serializar `contentAnalytics` no RSC inicial; carregar sob demanda via `GET /api/analytics/content` apenas ao alternar para a aba.
+- [x] **Paginação Dupla em `ContentAnalyticsView`:** Paginar independentemente a grade de **Fases** (`phasePage`, `phasePageSize`) e a lista de **Questões** (`questionPage`, `questionPageSize`) com filtros e lentes (`mais_dificeis`, `mais_faceis`, `gargalos`, `ordem_curso`) no servidor.
+- [x] **Lazy Loading do Raio-X da Questão:** Omitir `topErrors` e `studentBreakdown` da listagem de conteúdo e carregá-los sob demanda via `GET /api/analytics/questions/[id]` ao abrir o `QuestionDetailModal`, com cache em memória.
+- [x] **Componente Reutilizável de Paginação:** Unificar os controles de paginação no componente `PaginationBar.tsx` com janelamento de páginas.
+- [x] **Cobertura de Testes Automatizados:** Cobrir paginação server-side, lazy loading de abas e modais, RBAC (`checkTeacherAuth`) e rotas de API na suíte Jest/RTL.
 
-### 1.3 Fora de Escopo (Non-Goals)
-- **Paginação Server-Side via Query Params com Recarrecamento de Página:** Para o volume de turmas universitárias (dezenas a centenas de estudantes), a paginação local com payload otimizado (sem Raio-X) é mais rápida, fluida e mantém a busca e a ordenação instantâneas sem idas e vindas ao servidor.
-- **Modificação na Lógica Pedagógica:** As regras de cálculo de conclusão, contagem de erros e acertos de primeira definidas na SPEC-007 permanecem 100% inalteradas.
+### 1.3 Escopo Preservação Pedagógica
+- As regras de cálculo de conclusão, contagem de erros, acertos de primeira, taxa de acerto e diagnóstico pedagógico definidas nas [SPEC-007](./analytics-spec.md) e [SPEC-009](./content-analytics-spec.md) permanecem inalteradas.
 
 ---
 
 ## 2. Experiência do Usuário (UX/UI)
 
-### 2.1 Rodapé da Tabela de Estudantes (`StudentAnalyticsDashboard.tsx`)
-Abaixo da tabela de estudantes, será adicionada uma barra de controle de paginação alinhada ao design system:
+### 2.1 Barra de Paginação Reutilizável (`PaginationBar.tsx`)
+Todas as listagens paginadas (Estudantes, Fases e Questões) compartilham o componente `src/components/editor/analytics/PaginationBar.tsx`:
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│ [ Tabela com até 10 estudantes ]                                            │
-├─────────────────────────────────────────────────────────────────────────────┤
-│ Exibir: [ 10 ▾ ] por página  |  Mostrando 1–10 de 54 estudantes             │
-│                                           [ < Anterior ] [ 1 ] 2  3 [ Próximo > ] │
-└─────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│ [ Conteúdo paginado (Estudantes / Fases / Questões) ]                            │
+├──────────────────────────────────────────────────────────────────────────────────┤
+│ Exibir: [ 10 ▾ ] por página  |  Mostrando 1–10 de 54 estudantes                  │
+│                                      [ < Anterior ] [ 1 ] 2  3 ... 6 [ Próximo > ] │
+└──────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Seletor de Itens por Página:** Dropdown estilizado com as opções `10`, `25` e `50`.
-- **Texto Descritivo:** *"Mostrando X–Y de Z estudantes"* (ou *"Nenhum estudante"* quando a busca não retornar resultados).
-- **Botões de Navegação:**
-  - Botão *"Anterior"* desabilitado (`opacity-40 cursor-not-allowed`) quando `currentPage === 1`.
-  - Botão *"Próximo"* desabilitado quando `currentPage === totalPages`.
-  - Pílulas numéricas de páginas, com destaque visual (`bg-primary text-white font-bold`) para a página ativa.
+- **Janelamento de Páginas (`getVisiblePages`):** Quando `totalPages <= 7`, exibe todas as páginas; acima disso, exibe a primeira, a última, a vizinhança da página atual e elipses (`...`).
+- **Seletor de Limite:**
+  - **Estudantes:** `10`, `25`, `50` (padrão `10`).
+  - **Fases (`ContentAnalyticsView`):** `6`, `12`, `24` (padrão `6`).
+  - **Questões (`ContentAnalyticsView`):** `10`, `15`, `25`, `50` (padrão `10`).
+- **Reset de Página:** Ao alterar filtros, busca, ordenação ou `pageSize`, a respectiva listagem retorna à página `1`.
+- **Feedback de Carregamento:** Indicadores visuais (`isLoading`) desabilitam controles durante a requisição sem perder o contexto da tela.
 
-### 2.2 Modal de Raio-X com Carga Sob Demanda (`StudentDetailModal.tsx`)
-- Ao clicar em *"Ver Raio-X"* ou na linha de um estudante:
-  1. O modal abre imediatamente exibindo os dados de cabeçalho do aluno (nome, e-mail, foto, % concluído, total de erros).
-  2. Enquanto os dados detalhados das fases estão sendo carregados da API, um esqueleto de carregamento com *shimmer* ou um indicador elegante com ícone `Loader2` animado é exibido.
-  3. Ao concluir a requisição (geralmente < 100ms), a árvore de fases e questões é renderizada normalmente.
-  4. Um cache em memória no cliente evita requisições redundantes se o professor fechar e reabrir o modal do mesmo aluno durante a mesma sessão.
+### 2.2 Modais de Raio-X Sob Demanda (`StudentDetailModal` e `QuestionDetailModal`)
+1. Ao clicar em um estudante ou em uma questão, o respectivo modal abre imediatamente com o cabeçalho resumido já disponível na linha/card.
+2. Enquanto os detalhes são buscados na API (`GET /api/analytics/students/[id]` ou `GET /api/analytics/questions/[id]`), exibe indicador de carregamento (`Loader2`).
+3. Em caso de falha de rede/API, exibe mensagem de erro amigável com opção de tentar novamente.
+4. Após carregado, um cache em memória na sessão evita novas requisições caso o professor reabra o mesmo item.
 
 ---
 
@@ -78,124 +70,63 @@ Abaixo da tabela de estudantes, será adicionada uma barra de controle de pagina
 sequenceDiagram
     autonumber
     actor Professor
-    participant Page as RSC (AnalyticsPage)
-    participant Lib as analytics.ts
+    participant RSC as /editor/analytics (RSC)
     participant UI as StudentAnalyticsDashboard
-    participant API as /api/analytics/students/[id]
-    participant Modal as StudentDetailModal
+    participant Content as ContentAnalyticsView
+    participant APIStudents as /api/analytics/students
+    participant APIStudentId as /api/analytics/students/[id]
+    participant APIContent as /api/analytics/content
+    participant APIQuestionId as /api/analytics/questions/[id]
 
-    Professor->>Page: Acessa /editor/analytics
-    Page->>Lib: getStudentAnalyticsOverview()
-    Note over Lib: Busca alunos, KPIs e métricas resumidas<br/>(Omite detalhamento pesado de fases/questões)
-    Lib-->>Page: StudentAnalyticsOverviewData
-    Page-->>UI: Renderiza com dados leves (~90% menores)
-    UI-->>Professor: Exibe KPIs e Página 1 da tabela (10 itens)
+    Professor->>RSC: Acessa /editor/analytics
+    RSC->>UI: getStudentAnalyticsOverview({ page: 1, pageSize: 10 })
+    Note over RSC,UI: Apenas KPIs globais + 10 estudantes (sem 'fases' e sem 'contentAnalytics')
 
-    Professor->>UI: Clica em "Ver Raio-X" do Aluno X
-    UI->>Modal: Abre modal com dados básicos
-    Modal->>API: GET /api/analytics/students/student-123
-    API->>Lib: getStudentDetailAnalytics(studentId)
-    Lib-->>API: StudentDetailData (fases, questões e respostas)
-    API-->>Modal: JSON com detalhes
-    Modal-->>Professor: Exibe lista de fases e histórico de tentativas
+    Professor->>UI: Altera página, busca (debounce), status ou ordenação
+    UI->>APIStudents: GET /api/analytics/students?page=...&includeKpis=false
+    APIStudents-->>UI: StudentAnalyticsOverviewData paginado
+
+    Professor->>UI: Clica em "Ver Raio-X" de um estudante
+    UI->>APIStudentId: GET /api/analytics/students/[id]
+    APIStudentId-->>UI: StudentDetailData (fases e questões ativas)
+
+    Professor->>UI: Alterna para aba "Conteúdo & Dificuldade"
+    UI->>Content: Monta / ativa aba sob demanda
+    Content->>APIContent: GET /api/analytics/content?phasePage=1&questionPage=1...
+    APIContent-->>Content: ContentAnalyticsOverviewData (sem topErrors/studentBreakdown)
+
+    Professor->>Content: Clica em uma questão para detalhes
+    Content->>APIQuestionId: GET /api/analytics/questions/[id]
+    APIQuestionId-->>Content: QuestionDetailData (Top 5 topErrors + studentBreakdown priorizado)
 ```
 
-### 3.1 Alterações nos Tipos TypeScript (`src/types/index.ts`)
+### 3.1 Tipos TypeScript (`src/types/index.ts`)
+- **`PaginationMeta`:** `{ page, pageSize, totalItems, totalPages }`.
+- **`StudentAnalyticsQueryOptions`:** `{ page?, pageSize?, search?, status?, sortField?, sortDirection?, includeKpis? }`.
+- **`StudentAnalyticsOverviewData`:** Inclui `kpis`, `students` (com `fases?: StudentPhaseDetail[]` opcional e omitido na listagem) e `pagination: PaginationMeta`.
+- **`ContentAnalyticsQueryOptions`:** `{ phasePage?, phasePageSize?, questionPage?, questionPageSize?, phaseId?, lens?, type?, search? }`.
+- **`ContentAnalyticsOverviewData`:** Inclui métricas agregadas de resumo, `phases` + `phasesPagination: PaginationMeta` e `questions` + `questionsPagination: PaginationMeta` (omitindo `topErrors` e `studentBreakdown` nos itens).
+- **`QuestionDetailData`:** Retornado pelo Raio-X da questão com `topErrors` (Top 5) e `studentBreakdown` priorizado.
 
-```typescript
-// Resumo do estudante para a tabela principal (leve, sem a árvore de fases)
-export interface StudentMetricItem {
-  id: string;
-  name: string;
-  email: string;
-  image?: string | null;
-  questoesConcluidas: number;
-  totalQuestoesAtivas: number;
-  porcentagemConcluida: number;
-  porcentagemRestante: number;
-  totalErros: number;
-  acertosDePrimeira: number;
-  ultimaAtividade: string | null;
-  // 'fases' torna-se opcional na lista para permitir lazy loading
-  fases?: StudentPhaseDetail[];
-}
+### 3.2 Camada de Dados (`src/lib/analytics.ts`)
+- **`getStudentAnalyticsOverview(options)`:**
+  - **Fast-Path (2 RTTs):** Quando não há `search`, `status === 'todos'` e ordenação padrão, executa busca paginada de usuários (`prisma.user.findMany` + `prisma.user.count`), 1 query `$queryRaw` para KPIs globais (quando `includeKpis !== false`) e `prisma.submission.groupBy` apenas para os `userIds` da página atual e `activeQuestionIds`.
+  - **Caminho Filtrado/Ordenado:** Executa consulta `$queryRaw` paginada com `LIMIT`/`OFFSET` e `COUNT(*) OVER()` diretamente no PostgreSQL.
+- **`getStudentDetailAnalytics(studentId)`:** Filtra `prisma.submission.findMany` por `userId: studentId` e `questionId: { in: activeQuestionIds }`.
+- **`getContentAnalyticsOverview(options)`:** Agrega métricas no PostgreSQL via `$queryRaw` usando funções de janela (`ROW_NUMBER()` e `LAG()`) sem ler a coluna JSON `answer`, aplicando paginação dupla para fases e questões.
+- **`getQuestionDetailAnalytics(questionId)`:** Consulta submissões apenas da questão alvo, computando Top 5 `topErrors` e `studentBreakdown` ordenado por prioridade pedagógica.
 
-// Dados completos retornados pela API exclusiva do Raio-X
-export interface StudentDetailData {
-  student: {
-    id: string;
-    name: string;
-    email: string;
-    image?: string | null;
-    questoesConcluidas: number;
-    totalQuestoesAtivas: number;
-    porcentagemConcluida: number;
-    porcentagemRestante: number;
-    totalErros: number;
-    acertosDePrimeira: number;
-    ultimaAtividade: string | null;
-  };
-  fases: StudentPhaseDetail[];
-}
-```
+### 3.3 Endpoints de API & RBAC (`src/lib/apiAuth.ts`)
+Todos os endpoints abaixo validam acesso docente via `checkTeacherAuth()` (`401` se não autenticado, `403` se não for `TEACHER` nem estiver em `TEACHER_EMAILS`):
 
-### 3.2 Otimização da Função `getStudentAnalyticsOverview()` (`src/lib/analytics.ts`)
-- Mantém o cálculo dos KPIs da turma e das métricas das colunas de cada estudante.
-- Deixa de instanciar e serializar o objeto `fases` dentro do laço principal de estudantes, eliminando o overhead de milhares de objetos no HTML/RSC.
-
-### 3.3 Nova Função `getStudentDetailAnalytics(studentId: string)` (`src/lib/analytics.ts`)
-- Recebe o `studentId`.
-- Busca especificamente as fases ativas e as submissões deste estudante.
-- Monta o array hierárquico `fases: StudentPhaseDetail[]` apenas para ele.
-
-### 3.4 Nova Rota de API: `GET /api/analytics/students/[id]`
-- **Localização:** `src/app/api/analytics/students/[id]/route.ts`
-- **Autenticação & RBAC:**
-  - Verifica sessão com `getServerSession(authOptions)`.
-  - Rejeita com `401 Unauthorized` se não autenticado.
-  - Rejeita com `403 Forbidden` se o usuário não possuir papel `Role.TEACHER`.
-- **Resposta de Sucesso:** `200 OK` com payload `StudentDetailData`.
+1. **`GET /api/analytics/students`** (`src/app/api/analytics/students/route.ts`): Lista paginada, filtrada e ordenada de estudantes.
+2. **`GET /api/analytics/students/[id]`** (`src/app/api/analytics/students/[id]/route.ts`): Raio-X individual do estudante.
+3. **`GET /api/analytics/content`** (`src/app/api/analytics/content/route.ts`): Visão paginada de Fases e Questões para a aba Conteúdo & Dificuldade.
+4. **`GET /api/analytics/questions/[id]`** (`src/app/api/analytics/questions/[id]/route.ts`): Raio-X individual da questão (`topErrors` + `studentBreakdown`).
 
 ---
 
-## 4. Estado da Interface & Lógica de Paginação
+## 4. Verificação & Testes (TDD)
 
-### 4.1 Estados Locais em `StudentAnalyticsDashboard.tsx`
-```typescript
-const [pageSize, setPageSize] = useState<number>(10);
-const [currentPage, setCurrentPage] = useState<number>(1);
-```
-
-### 4.2 Pipeline de Dados
-1. `students`: Array bruto recebido via `initialData.students`.
-2. `filteredStudents`: Filtrado por `filterStatus` e `searchTerm`.
-3. `sortedStudents`: Ordenado pelo `sortField` e `sortDirection`.
-4. `totalPages`: `Math.max(1, Math.ceil(sortedStudents.length / pageSize))`.
-5. `paginatedStudents`:
-   ```typescript
-   const paginatedStudents = useMemo(() => {
-     const startIndex = (currentPage - 1) * pageSize;
-     return sortedStudents.slice(startIndex, startIndex + pageSize);
-   }, [sortedStudents, currentPage, pageSize]);
-   ```
-
-### 4.3 Efeito de Reset de Página
-Sempre que `searchTerm`, `filterStatus` ou `pageSize` sofrerem alteração, `currentPage` é redefinido para `1` para evitar páginas vazias além do novo limite.
-
----
-
-## 5. Plano de Implementação (Passo a Passo)
-
-1. **Atualização de Tipos (`src/types/index.ts`):**
-   Tornar `fases` opcional em `StudentMetricItem` e declarar `StudentDetailData`.
-2. **Camada de Dados (`src/lib/analytics.ts`):**
-   - Otimizar `getStudentAnalyticsOverview()` para omitir `fases`.
-   - Adicionar `getStudentDetailAnalytics(studentId: string)`.
-3. **Endpoint de API (`src/app/api/analytics/students/[id]/route.ts`):**
-   Criar rota protegida para fornecer os detalhes do Raio-X por estudante.
-4. **Paginação na UI (`StudentAnalyticsDashboard.tsx`):**
-   Adicionar seletor de limite (`pageSize`), navegação com botões e corte (`slice`) dos estudantes.
-5. **Integração do Modal (`StudentDetailModal.tsx`):**
-   Adicionar busca sob demanda e estado de *loading* / *error* ao abrir o modal.
-6. **Suíte de Testes Automatizados (TDD):**
-   Atualizar e expandir `src/__tests__/StudentAnalytics.test.tsx` com cenários de paginação, troca de página, seletor de quantidade e carregamento sob demanda do Raio-X.
+- **`src/__tests__/StudentAnalytics.test.tsx`:** Valida renderização inicial enxuta, troca de páginas via `fetch`, busca com debounce, alteração de `pageSize`, lazy loading da aba de Conteúdo, paginação dupla (fases e questões) e abertura sob demanda de `StudentDetailModal` e `QuestionDetailModal` com cache.
+- **`src/__tests__/apiStudentAnalytics.test.ts`, `src/__tests__/apiContentAnalytics.test.ts` (e testes unitários de `analytics.ts`):** Validam contratos HTTP (`401`, `403`, `200`, `400`/`404`), sanitização de query params, Fast-Path vs `$queryRaw` e agregação de métricas.

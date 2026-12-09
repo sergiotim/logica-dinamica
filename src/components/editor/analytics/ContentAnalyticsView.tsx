@@ -12,20 +12,28 @@ import {
   Zap,
   X,
   Filter,
+  Loader2,
 } from 'lucide-react';
 import type {
   ContentAnalyticsOverviewData,
+  ContentAnalyticsQueryOptions,
+  ContentQuestionLens,
   QuestionAnalyticsItem,
   DifficultyLevel,
   StudentMetricItem,
 } from '@/types';
 import { QuestionDetailModal } from './QuestionDetailModal';
+import { PaginationBar } from './PaginationBar';
 
 export interface ContentAnalyticsViewProps {
   data: ContentAnalyticsOverviewData;
+  isLoading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
+  onQueryChange?: (query: ContentAnalyticsQueryOptions) => void;
 }
 
-type QuestionLens = 'mais_dificeis' | 'mais_faceis' | 'gargalos' | 'ordem_curso';
+type QuestionLens = ContentQuestionLens;
 
 const DIFFICULTY_STYLES: Record<
   DifficultyLevel,
@@ -244,22 +252,64 @@ export function deriveFallbackContentAnalytics(
   };
 }
 
-export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data }) => {
-  const [selectedPhaseId, setSelectedPhaseId] = useState<string | null>(null);
+export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({
+  data,
+  isLoading = false,
+  error = null,
+  onRetry,
+  onQueryChange,
+}) => {
+  const [selectedPhase, setSelectedPhase] = useState<{
+    phaseId: string;
+    titulo: string;
+  } | null>(null);
   const [activeLens, setActiveLens] = useState<QuestionLens>('mais_dificeis');
   const [selectedType, setSelectedType] = useState<string>('todos');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedQuestion, setSelectedQuestion] = useState<QuestionAnalyticsItem | null>(null);
 
-  const selectedPhaseObj = useMemo(
-    () => data.phases.find((p) => p.phaseId === selectedPhaseId) || null,
-    [data.phases, selectedPhaseId]
+  const [phasePage, setPhasePage] = useState<number>(1);
+  const [phasePageSize, setPhasePageSize] = useState<number>(6);
+  const [questionPage, setQuestionPage] = useState<number>(1);
+  const [questionPageSize, setQuestionPageSize] = useState<number>(10);
+
+  const isServerPaginated = Boolean(
+    onQueryChange && data.phasesPagination && data.questionsPagination
   );
 
-  // Filtragem de questões
+  const emitQueryChange = (overrides: Partial<ContentAnalyticsQueryOptions>) => {
+    if (!isServerPaginated || !onQueryChange) return;
+    onQueryChange({
+      phasePage: data.phasesPagination?.page ?? phasePage,
+      phasePageSize: data.phasesPagination?.pageSize ?? phasePageSize,
+      questionPage: data.questionsPagination?.page ?? questionPage,
+      questionPageSize: data.questionsPagination?.pageSize ?? questionPageSize,
+      phaseId: selectedPhase?.phaseId ?? null,
+      lens: activeLens,
+      type: selectedType,
+      search: searchQuery,
+      ...overrides,
+    });
+  };
+
+  // Paginação local de fases (fallback)
+  const localPhaseTotalPages = Math.max(1, Math.ceil(data.phases.length / phasePageSize));
+  const safePhasePage = Math.min(Math.max(1, phasePage), localPhaseTotalPages);
+  const displayedPhases = useMemo(() => {
+    if (isServerPaginated) {
+      return data.phases;
+    }
+    const start = (safePhasePage - 1) * phasePageSize;
+    return data.phases.slice(start, start + phasePageSize);
+  }, [isServerPaginated, data.phases, safePhasePage, phasePageSize]);
+
+  // Filtragem de questões (modo local fallback)
   const filteredQuestions = useMemo(() => {
+    if (isServerPaginated) {
+      return data.questions;
+    }
     return data.questions.filter((q) => {
-      if (selectedPhaseId && q.phaseId !== selectedPhaseId) {
+      if (selectedPhase && q.phaseId !== selectedPhase.phaseId) {
         return false;
       }
       if (selectedType !== 'todos' && q.tipo.toLowerCase() !== selectedType) {
@@ -277,10 +327,13 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
       }
       return true;
     });
-  }, [data.questions, selectedPhaseId, selectedType, activeLens, searchQuery]);
+  }, [isServerPaginated, data.questions, selectedPhase, selectedType, activeLens, searchQuery]);
 
-  // Ordenação conforme a lente ativa
+  // Ordenação conforme a lente ativa (modo local fallback)
   const sortedQuestions = useMemo(() => {
+    if (isServerPaginated) {
+      return data.questions;
+    }
     return [...filteredQuestions].sort((a, b) => {
       if (activeLens === 'mais_dificeis') {
         return (
@@ -306,14 +359,115 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
       // ordem_curso
       return a.phaseOrder - b.phaseOrder || a.questionOrder - b.questionOrder;
     });
-  }, [filteredQuestions, activeLens]);
+  }, [isServerPaginated, data.questions, filteredQuestions, activeLens]);
 
-  const handleTogglePhaseFilter = (phaseId: string) => {
-    setSelectedPhaseId((prev) => (prev === phaseId ? null : phaseId));
+  // Paginação local de questões (fallback)
+  const localQuestionTotalPages = Math.max(
+    1,
+    Math.ceil(sortedQuestions.length / questionPageSize)
+  );
+  const safeQuestionPage = Math.min(Math.max(1, questionPage), localQuestionTotalPages);
+  const displayedQuestions = useMemo(() => {
+    if (isServerPaginated) {
+      return data.questions;
+    }
+    const start = (safeQuestionPage - 1) * questionPageSize;
+    return sortedQuestions.slice(start, start + questionPageSize);
+  }, [isServerPaginated, data.questions, sortedQuestions, safeQuestionPage, questionPageSize]);
+
+  const handleTogglePhaseFilter = (phase: { phaseId: string; titulo: string }) => {
+    const nextPhase =
+      selectedPhase?.phaseId === phase.phaseId
+        ? null
+        : { phaseId: phase.phaseId, titulo: phase.titulo };
+    setSelectedPhase(nextPhase);
+    setQuestionPage(1);
+    emitQueryChange({
+      phaseId: nextPhase?.phaseId ?? null,
+      questionPage: 1,
+    });
+  };
+
+  const handleClearPhaseFilter = () => {
+    setSelectedPhase(null);
+    setQuestionPage(1);
+    emitQueryChange({
+      phaseId: null,
+      questionPage: 1,
+    });
+  };
+
+  const handleLensChange = (lens: QuestionLens) => {
+    setActiveLens(lens);
+    setQuestionPage(1);
+    emitQueryChange({
+      lens,
+      questionPage: 1,
+    });
+  };
+
+  const handleTypeChange = (type: string) => {
+    setSelectedType(type);
+    setQuestionPage(1);
+    emitQueryChange({
+      type,
+      questionPage: 1,
+    });
+  };
+
+  const handleSearchChange = (search: string) => {
+    setSearchQuery(search);
+    setQuestionPage(1);
+    emitQueryChange({
+      search,
+      questionPage: 1,
+    });
+  };
+
+  const handlePhasePageChange = (page: number) => {
+    setPhasePage(page);
+    emitQueryChange({ phasePage: page });
+  };
+
+  const handlePhasePageSizeChange = (size: number) => {
+    setPhasePageSize(size);
+    setPhasePage(1);
+    emitQueryChange({ phasePageSize: size, phasePage: 1 });
+  };
+
+  const handleQuestionPageChange = (page: number) => {
+    setQuestionPage(page);
+    emitQueryChange({ questionPage: page });
+  };
+
+  const handleQuestionPageSizeChange = (size: number) => {
+    setQuestionPageSize(size);
+    setQuestionPage(1);
+    emitQueryChange({ questionPageSize: size, questionPage: 1 });
   };
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div
+          role="alert"
+          className="bg-error/10 border border-error/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-error"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle size={18} className="shrink-0" />
+            <span>{error}</span>
+          </div>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-error/20 hover:bg-error/30 text-white border border-error/40 transition-colors shrink-0 self-start sm:self-auto"
+            >
+              Tentar novamente
+            </button>
+          )}
+        </div>
+      )}
       {/* Seção 1: 4 Cards Spotlight (Destaques Executivos) */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Fase Mais Desafiadora */}
@@ -414,111 +568,133 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
       </section>
 
       {/* Seção 2: Panorama de Fases (Cards Selecionáveis com Barra Empilhada) */}
-      <section className="bg-surface border border-border-subtle rounded-xl p-5 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border-subtle/50 pb-3">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <Layers size={18} className="text-primary" />
-              Panorama de Fases
-            </h2>
-            <p className="text-xs text-text-muted">
-              Clique em uma fase para filtrar suas questões abaixo
-            </p>
+      <section className="bg-surface border border-border-subtle rounded-xl shadow-sm overflow-hidden">
+        <div className="p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border-subtle/50 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <Layers size={18} className="text-primary" />
+                Panorama de Fases
+                {isLoading && (
+                  <Loader2 size={14} className="animate-spin text-primary" aria-label="Carregando" />
+                )}
+              </h2>
+              <p className="text-xs text-text-muted">
+                Clique em uma fase para filtrar suas questões abaixo
+              </p>
+            </div>
+
+            {/* Legenda da Barra Empilhada */}
+            <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-success inline-block" />
+                Acertaram de 1ª
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-warning inline-block" />
+                Após erros
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-error inline-block" />
+                Travados
+              </span>
+            </div>
           </div>
 
-          {/* Legenda da Barra Empilhada */}
-          <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-success inline-block" />
-              Acertaram de 1ª
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-warning inline-block" />
-              Após erros
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-error inline-block" />
-              Travados
-            </span>
-          </div>
+          {displayedPhases.length === 0 ? (
+            <div className="text-center py-6 text-xs text-text-muted">
+              Nenhuma fase ativa encontrada.
+            </div>
+          ) : (
+            <div
+              className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 transition-opacity ${
+                isLoading ? 'opacity-60 pointer-events-none' : ''
+              }`}
+            >
+              {displayedPhases.map((phase) => {
+                const isSelected = selectedPhase?.phaseId === phase.phaseId;
+                const diffStyle =
+                  DIFFICULTY_STYLES[phase.difficultyLevel] || DIFFICULTY_STYLES.facil;
+
+                return (
+                  <button
+                    key={phase.phaseId}
+                    type="button"
+                    onClick={() => handleTogglePhaseFilter(phase)}
+                    aria-pressed={isSelected}
+                    className={`text-left p-4 rounded-xl border transition-colors space-y-3 ${
+                      isSelected
+                        ? 'bg-primary/10 border-primary ring-1 ring-primary/40'
+                        : 'bg-base border-border-subtle hover:border-primary/40'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[10px] font-mono uppercase text-text-muted block">
+                          Fase {phase.ordem + 1} • {phase.totalQuestions} questão(ões)
+                        </span>
+                        <h3 className="font-bold text-sm text-white truncate">
+                          {phase.titulo}
+                        </h3>
+                      </div>
+                      <span
+                        className={`text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0 ${diffStyle.className}`}
+                      >
+                        {diffStyle.label}
+                      </span>
+                    </div>
+
+                    {/* Barra Empilhada de 3 Cores */}
+                    <div className="space-y-1.5">
+                      <div className="w-full h-2.5 bg-surface rounded-full overflow-hidden border border-border-subtle flex">
+                        {phase.distribution.firstTryPct > 0 && (
+                          <div
+                            className="h-full bg-success"
+                            style={{ width: `${phase.distribution.firstTryPct}%` }}
+                            title={`Acerto de 1ª: ${phase.distribution.firstTryPct}%`}
+                          />
+                        )}
+                        {phase.distribution.completedWithErrorsPct > 0 && (
+                          <div
+                            className="h-full bg-warning"
+                            style={{ width: `${phase.distribution.completedWithErrorsPct}%` }}
+                            title={`Concluída após erros: ${phase.distribution.completedWithErrorsPct}%`}
+                          />
+                        )}
+                        {phase.distribution.stuckPct > 0 && (
+                          <div
+                            className="h-full bg-error"
+                            style={{ width: `${phase.distribution.stuckPct}%` }}
+                            title={`Travados: ${phase.distribution.stuckPct}%`}
+                          />
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] font-mono text-text-muted">
+                        <span>Conclusão: {phase.completionRate}%</span>
+                        <span>1ª Tent.: {phase.firstTryRate}%</span>
+                        <span>Erros: {phase.totalErrors}</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {data.phases.length === 0 ? (
-          <div className="text-center py-6 text-xs text-text-muted">
-            Nenhuma fase ativa encontrada.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {data.phases.map((phase, idx) => {
-              const isSelected = selectedPhaseId === phase.phaseId;
-              const diffStyle =
-                DIFFICULTY_STYLES[phase.difficultyLevel] || DIFFICULTY_STYLES.facil;
-
-              return (
-                <button
-                  key={phase.phaseId}
-                  type="button"
-                  onClick={() => handleTogglePhaseFilter(phase.phaseId)}
-                  aria-pressed={isSelected}
-                  className={`text-left p-4 rounded-xl border transition-colors space-y-3 ${
-                    isSelected
-                      ? 'bg-primary/10 border-primary ring-1 ring-primary/40'
-                      : 'bg-base border-border-subtle hover:border-primary/40'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-[10px] font-mono uppercase text-text-muted block">
-                        Fase {idx + 1} • {phase.totalQuestions} questão(ões)
-                      </span>
-                      <h3 className="font-bold text-sm text-white truncate">
-                        {phase.titulo}
-                      </h3>
-                    </div>
-                    <span
-                      className={`text-[11px] font-medium px-2 py-0.5 rounded-full border shrink-0 ${diffStyle.className}`}
-                    >
-                      {diffStyle.label}
-                    </span>
-                  </div>
-
-                  {/* Barra Empilhada de 3 Cores */}
-                  <div className="space-y-1.5">
-                    <div className="w-full h-2.5 bg-surface rounded-full overflow-hidden border border-border-subtle flex">
-                      {phase.distribution.firstTryPct > 0 && (
-                        <div
-                          className="h-full bg-success"
-                          style={{ width: `${phase.distribution.firstTryPct}%` }}
-                          title={`Acerto de 1ª: ${phase.distribution.firstTryPct}%`}
-                        />
-                      )}
-                      {phase.distribution.completedWithErrorsPct > 0 && (
-                        <div
-                          className="h-full bg-warning"
-                          style={{ width: `${phase.distribution.completedWithErrorsPct}%` }}
-                          title={`Concluída após erros: ${phase.distribution.completedWithErrorsPct}%`}
-                        />
-                      )}
-                      {phase.distribution.stuckPct > 0 && (
-                        <div
-                          className="h-full bg-error"
-                          style={{ width: `${phase.distribution.stuckPct}%` }}
-                          title={`Travados: ${phase.distribution.stuckPct}%`}
-                        />
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] font-mono text-text-muted">
-                      <span>Conclusão: {phase.completionRate}%</span>
-                      <span>1ª Tent.: {phase.firstTryRate}%</span>
-                      <span>Erros: {phase.totalErrors}</span>
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <PaginationBar
+          currentPage={isServerPaginated ? data.phasesPagination!.page : safePhasePage}
+          totalPages={isServerPaginated ? data.phasesPagination!.totalPages : localPhaseTotalPages}
+          pageSize={isServerPaginated ? data.phasesPagination!.pageSize : phasePageSize}
+          pageSizeOptions={[6, 12, 24]}
+          totalItems={isServerPaginated ? data.phasesPagination!.totalItems : data.phases.length}
+          itemLabel="fases"
+          scopeLabel="fases"
+          isLoading={isLoading}
+          onPageChange={handlePhasePageChange}
+          onPageSizeChange={handlePhasePageSizeChange}
+        />
       </section>
 
       {/* Seção 3: Explorador de Questões */}
@@ -526,16 +702,19 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
         <div className="p-5 border-b border-border-subtle space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-bold text-white">
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
                 Explorador de Questões
+                {isLoading && (
+                  <Loader2 size={14} className="animate-spin text-primary" aria-hidden="true" />
+                )}
               </h2>
-              {selectedPhaseObj && (
+              {selectedPhase && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-primary/15 text-primary border border-primary/30">
                   <Filter size={12} />
-                  <span>{`Filtrando por: ${selectedPhaseObj.titulo}`}</span>
+                  <span>{`Filtrando por: ${selectedPhase.titulo}`}</span>
                   <button
                     type="button"
-                    onClick={() => setSelectedPhaseId(null)}
+                    onClick={handleClearPhaseFilter}
                     aria-label="Limpar filtro de fase"
                     className="hover:text-white"
                   >
@@ -549,7 +728,7 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
             <div className="flex items-center gap-1 bg-base p-1 rounded-lg border border-border-subtle overflow-x-auto">
               <button
                 type="button"
-                onClick={() => setActiveLens('mais_dificeis')}
+                onClick={() => handleLensChange('mais_dificeis')}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                   activeLens === 'mais_dificeis'
                     ? 'bg-primary text-white shadow-sm'
@@ -561,7 +740,7 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
 
               <button
                 type="button"
-                onClick={() => setActiveLens('mais_faceis')}
+                onClick={() => handleLensChange('mais_faceis')}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                   activeLens === 'mais_faceis'
                     ? 'bg-primary text-white shadow-sm'
@@ -573,7 +752,7 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
 
               <button
                 type="button"
-                onClick={() => setActiveLens('gargalos')}
+                onClick={() => handleLensChange('gargalos')}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                   activeLens === 'gargalos'
                     ? 'bg-primary text-white shadow-sm'
@@ -585,7 +764,7 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
 
               <button
                 type="button"
-                onClick={() => setActiveLens('ordem_curso')}
+                onClick={() => handleLensChange('ordem_curso')}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                   activeLens === 'ordem_curso'
                     ? 'bg-primary text-white shadow-sm'
@@ -608,7 +787,7 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
                 type="text"
                 placeholder="Buscar questão por enunciado ou tópico..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => handleSearchChange(e.target.value)}
                 className="w-full pl-9 pr-4 py-1.5 bg-base border border-border-subtle rounded-lg text-xs text-white placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors"
               />
             </div>
@@ -621,7 +800,7 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
                 id="question-type-filter"
                 aria-label="Filtrar por tipo de questão"
                 value={selectedType}
-                onChange={(e) => setSelectedType(e.target.value)}
+                onChange={(e) => handleTypeChange(e.target.value)}
                 className="bg-base border border-border-subtle rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-primary"
               >
                 <option value="todos">Todos os Tipos</option>
@@ -636,7 +815,11 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
         </div>
 
         {/* Tabela de Questões */}
-        <div className="overflow-x-auto">
+        <div
+          className={`overflow-x-auto transition-opacity ${
+            isLoading ? 'opacity-60 pointer-events-none' : ''
+          }`}
+        >
           <table
             role="table"
             aria-label="Tabela de questões"
@@ -663,14 +846,14 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
             </thead>
 
             <tbody className="divide-y divide-border-subtle/50 text-text-main">
-              {sortedQuestions.length === 0 ? (
+              {displayedQuestions.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="p-8 text-center text-text-muted text-sm">
                     Nenhuma questão encontrada para os filtros selecionados.
                   </td>
                 </tr>
               ) : (
-                sortedQuestions.map((q) => {
+                displayedQuestions.map((q) => {
                   const diffStyle =
                     DIFFICULTY_STYLES[q.difficultyLevel] || DIFFICULTY_STYLES.facil;
                   const typeLabel = TYPE_LABELS[q.tipo.toLowerCase()] || q.tipo;
@@ -790,6 +973,23 @@ export const ContentAnalyticsView: React.FC<ContentAnalyticsViewProps> = ({ data
             </tbody>
           </table>
         </div>
+
+        <PaginationBar
+          currentPage={isServerPaginated ? data.questionsPagination!.page : safeQuestionPage}
+          totalPages={
+            isServerPaginated ? data.questionsPagination!.totalPages : localQuestionTotalPages
+          }
+          pageSize={isServerPaginated ? data.questionsPagination!.pageSize : questionPageSize}
+          pageSizeOptions={[10, 25, 50]}
+          totalItems={
+            isServerPaginated ? data.questionsPagination!.totalItems : sortedQuestions.length
+          }
+          itemLabel="questões"
+          scopeLabel="questões"
+          isLoading={isLoading}
+          onPageChange={handleQuestionPageChange}
+          onPageSizeChange={handleQuestionPageSizeChange}
+        />
       </section>
 
       {/* Modal Raio-X da Questão */}

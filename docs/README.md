@@ -38,6 +38,7 @@ Este diretório segue o modelo **Docs-as-Code**: toda documentação técnica, a
 - [ADR-001 — Sincronização Granular e Adapter Neon](./adr/adr-001-granular-sync-neon-adapter.md)
 - [ADR-002 — Sincronização Granular de Operações Estruturais de Fases](./adr/adr-002-granular-phase-structural-sync.md)
 - [ADR-003 — Sincronização Granular de Operações em Questões Individuais](./adr/adr-003-granular-question-sync.md)
+- [ADR-004 — Paginação Server-Side e Lazy Loading Completo no Dashboard de Analytics](./adr/adr-004-server-side-analytics-pagination-lazy-loading.md)
 
 ### Propostas Técnicas (`docs/rfcs/`)
 - [RFC-001 — Resiliência de Sync com Banco e Driver Serverless](./rfcs/rfc-001-resiliencia-sync-banco.md)
