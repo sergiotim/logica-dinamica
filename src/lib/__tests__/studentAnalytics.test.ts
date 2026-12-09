@@ -885,5 +885,48 @@ describe('studentAnalytics.ts (SPEC-007 / SPEC-010 - Issue #15 - TDD Fase Vermel
       expect(detail.student.totalErros).toBe(1);
       expect(detail.student.ultimaAtividade).toBe('2026-10-01T08:10:00.000Z');
     });
+
+    it('deve retornar answerContext para DIAGRAMACAO e MULTIPLA_ESCOLHA e undefined para FORMALIZACAO e TABELA_VERDADE mantendo ultimaResposta bruto', async () => {
+      const frases = [{ id: 's1', texto: 'Chove' }, { id: 'f_abc123', texto: 'Molha' }];
+      const opcoes = [{ id: 'opt_1', texto: 'Tautologia' }, { id: 'opt_2', texto: 'Contradição' }];
+
+      (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+        id: 'aluno-1',
+        name: 'Ana Silva',
+        email: 'ana@faculdade.edu',
+        role: 'STUDENT',
+        image: null,
+      });
+      (prisma.phase.findMany as jest.Mock).mockResolvedValue([
+        {
+          id: 'fase-1',
+          title: 'Fase 1',
+          icon: 'Network',
+          order: 0,
+          questions: [
+            { id: 'q-diag', type: 'DIAGRAMACAO', topic: 'T1', enunciado: 'Diag', order: 0, content: { frases } },
+            { id: 'q-me', type: 'MULTIPLA_ESCOLHA', topic: 'T2', enunciado: 'ME', order: 1, content: { opcoes } },
+            { id: 'q-form', type: 'FORMALIZACAO', topic: 'T3', enunciado: 'Form', order: 2, content: {} },
+            { id: 'q-tv', type: 'TABELA_VERDADE', topic: 'T4', enunciado: 'TV', order: 3, content: { expressao: 'P ∧ Q' } },
+          ],
+        },
+      ]);
+      (prisma.submission.findMany as jest.Mock).mockResolvedValue([
+        { id: 's1', userId: 'aluno-1', questionId: 'q-diag', isCorrect: false, answer: { s1: 'P', f_abc123: 'C' }, createdAt: new Date('2026-10-01T10:00:00Z') },
+        { id: 's2', userId: 'aluno-1', questionId: 'q-me', isCorrect: true, answer: 'opt_1', createdAt: new Date('2026-10-01T10:01:00Z') },
+        { id: 's3', userId: 'aluno-1', questionId: 'q-form', isCorrect: true, answer: 'P ∧ Q', createdAt: new Date('2026-10-01T10:02:00Z') },
+        { id: 's4', userId: 'aluno-1', questionId: 'q-tv', isCorrect: true, answer: ['V', 'F', 'F', 'F'], createdAt: new Date('2026-10-01T10:03:00Z') },
+      ]);
+
+      const detail = await getStudentDetailAnalytics('aluno-1');
+      const questoes = detail.fases[0].questoes;
+
+      expect(questoes.find((q) => q.questionId === 'q-diag')?.answerContext).toEqual({ frases });
+      expect(questoes.find((q) => q.questionId === 'q-diag')?.ultimaResposta).toEqual({ s1: 'P', f_abc123: 'C' });
+      expect(questoes.find((q) => q.questionId === 'q-me')?.answerContext).toEqual({ opcoes });
+      expect(questoes.find((q) => q.questionId === 'q-me')?.ultimaResposta).toBe('opt_1');
+      expect(questoes.find((q) => q.questionId === 'q-form')?.answerContext).toBeUndefined();
+      expect(questoes.find((q) => q.questionId === 'q-tv')?.answerContext).toBeUndefined();
+    });
   });
 });
