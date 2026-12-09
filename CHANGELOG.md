@@ -7,6 +7,13 @@ O formato baseia-se no padrão da indústria para registros de alterações (Kee
 ## [Unreleased]
 
 ### Adicionado (Added)
+- **Paginação Server-Side e Lazy Loading Completo no Dashboard de Analytics (Issue #15 / ADR-004):**
+  - `GET /api/analytics/students`: paginação server-side da tabela de estudantes com suporte a filtros, busca e ordenação.
+  - `GET /api/analytics/content`: lazy loading e paginação dupla da aba Conteúdo (fases e questões).
+  - `GET /api/analytics/questions/[id]`: lazy loading sob demanda do Raio-X da Questão.
+  - Cache em memória nos modais de detalhes (`StudentDetailModal` e `QuestionDetailModal`) para evitar requisições repetidas na mesma sessão.
+  - Componente `PaginationBar.tsx` (`src/components/editor/analytics/PaginationBar.tsx`) para controles de paginação reutilizáveis.
+  - Helper `checkTeacherAuth()` (`src/lib/apiAuth.ts`) para padronização da verificação de autenticação e RBAC docente nos endpoints de API.
 - **Sincronização Granular de Operações em Questões Individuais (Issue #6 / ADR-003):**
   - `POST /api/phases/[id]/questions` (`createQuestionInDb`): criação unitária de questão com cálculo de ordem via `_max.order + 1` (`201 Created`, `404` se fase inexistente, `409` em duplicidade).
   - `PATCH /api/questions/[id]` (`updateQuestionInDb`): atualização exclusiva de conteúdo, enunciado, tópico e visibilidade (`oculta`) da questão alvo sem reescrever outras questões ou a fase pai.
@@ -40,6 +47,7 @@ O formato baseia-se no padrão da indústria para registros de alterações (Kee
 - **Colisão de `order` após exclusões:** `syncSinglePhaseToDb` passou a usar `aggregate({ _max: { order: true } })` em vez de `count()`.
 
 ### Testes (Tests)
+- Novos testes TDD cobrindo paginação server-side, lazy loading e rotas de analytics (`apiContentAnalytics.test.ts`, `apiStudentAnalytics.test.ts`, `AnalyticsPage.test.tsx` e `ContentAnalyticsPagination.test.tsx`).
 - Suíte atualizada com 4 novos testes de regressão em `src/lib/__tests__/studentAnalytics.test.ts` cobrindo isolamento de fases/questões ocultas na visão de Estudantes e no Raio-X (Issue #10).
 - Suíte expandida para **34 suítes / 434 testes** com cobertura TDD completa para fases e questões (`db.test.ts`, `dbQuestions.test.ts`, `exportImport.test.ts`, `apiPhases.test.ts`, `apiPhaseId.test.ts`, `apiPhaseStructural.test.ts`, `apiQuestions.test.ts`, `EditorPhaseSync.test.tsx` e `EditorQuestionSync.test.tsx`).
 
