@@ -9,7 +9,6 @@ import {
   Clock,
   ChevronDown,
   ChevronUp,
-  HelpCircle,
   Loader2,
 } from 'lucide-react';
 import type {
@@ -71,28 +70,24 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
   onClose,
 }) => {
   const [expandedPhases, setExpandedPhases] = useState<Record<string, boolean>>({});
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  const [lazyFases, setLazyFases] = useState<StudentPhaseDetail[] | null>(null);
+  const [fasesCache, setFasesCache] = useState<Record<string, StudentPhaseDetail[]>>({});
+  const [errorState, setErrorState] = useState<{ studentId: string; message: string } | null>(null);
+
+  const hasInlineFases = Boolean(student?.fases);
+  const cachedFases = student ? fasesCache[student.id] : undefined;
+  const studentError =
+    student && errorState?.studentId === student.id ? errorState.message : null;
+  const loading = Boolean(
+    isOpen && student && !hasInlineFases && cachedFases === undefined && !studentError
+  );
 
   useEffect(() => {
-    if (!isOpen || !student) {
-      setLazyFases(null);
-      setError(null);
-      setLoading(false);
+    if (!isOpen || !student || student.fases || student.id in fasesCache) {
       return;
     }
 
-    // Se o estudante já veio com as fases populadas, utiliza diretamente
-    if (student.fases) {
-      setLazyFases(student.fases);
-      return;
-    }
-
-    // Caso contrário, busca sob demanda via API (SPEC-009)
+    // Busca sob demanda via API (SPEC-009 / SPEC-010)
     let isMounted = true;
-    setLoading(true);
-    setError(null);
 
     fetch(`/api/analytics/students/${student.id}`)
       .then(async (res) => {
@@ -102,34 +97,39 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
         return res.json();
       })
       .then((data) => {
+        const fases: StudentPhaseDetail[] = data.fases || [];
         if (isMounted) {
-          setLazyFases(data.fases || []);
-          setLoading(false);
+          setFasesCache((prev) => ({ ...prev, [student.id]: fases }));
+          setErrorState((prev) => (prev?.studentId === student.id ? null : prev));
         }
       })
       .catch((err) => {
         if (isMounted) {
-          setError(err.message || 'Falha na comunicação com o servidor');
-          setLoading(false);
+          setErrorState({
+            studentId: student.id,
+            message: err.message || 'Falha na comunicação com o servidor',
+          });
         }
       });
 
     return () => {
       isMounted = false;
     };
-  }, [isOpen, student]);
+  }, [isOpen, student, fasesCache]);
 
   if (!isOpen || !student) return null;
 
   const togglePhase = (phaseId: string) => {
+    const key = `${student.id}:${phaseId}`;
     setExpandedPhases((prev) => ({
       ...prev,
-      [phaseId]: !prev[phaseId],
+      [key]: !prev[key],
     }));
   };
 
-  const isPhaseExpanded = (phaseId: string) => !!expandedPhases[phaseId];
-  const activeFases = student.fases || lazyFases || [];
+  const isPhaseExpanded = (phaseId: string) => !!expandedPhases[`${student.id}:${phaseId}`];
+  const activeFases = student.fases || cachedFases || [];
+  const error = studentError;
 
   return (
     <div
