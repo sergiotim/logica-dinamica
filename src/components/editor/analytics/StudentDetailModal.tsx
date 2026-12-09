@@ -17,6 +17,8 @@ import type {
   StudentQuestionDetail,
   QuestionStudentStatus,
 } from '@/types';
+import { formatAnalyticsAnswer } from '@/lib/answerFormat';
+import { FormattedAnswerDisplay } from './FormattedAnswerDisplay';
 
 export interface StudentDetailModalProps {
   student: StudentMetricItem | null;
@@ -49,20 +51,6 @@ const STATUS_CONFIG: Record<
     icon: <Clock size={13} />,
   },
 };
-
-function formatAnswer(answer: unknown): string {
-  if (answer === null || answer === undefined) return '';
-  if (typeof answer === 'string') return answer;
-  if (Array.isArray(answer)) return answer.join(' | ');
-  if (typeof answer === 'object') {
-    try {
-      return JSON.stringify(answer);
-    } catch {
-      return String(answer);
-    }
-  }
-  return String(answer);
-}
 
 export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
   student,
@@ -265,7 +253,11 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                     <div className="p-4 pt-0 space-y-3 border-t border-border-subtle/50 mt-2">
                       {fase.questoes.map((q: StudentQuestionDetail, idx: number) => {
                         const config = STATUS_CONFIG[q.status] || STATUS_CONFIG.nao_iniciada;
-                        const formattedAnswer = formatAnswer(q.ultimaResposta);
+                        const formattedAnswer = formatAnalyticsAnswer(
+                          q.ultimaResposta,
+                          q.tipo,
+                          q.answerContext
+                        );
 
                         return (
                           <div
@@ -298,12 +290,13 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                                 </span>
                               </div>
 
-                              {formattedAnswer && (
+                              {formattedAnswer.text && (
                                 <div className="flex items-center gap-1.5">
                                   <span className="text-text-muted text-[11px]">Última resposta:</span>
-                                  <span className="font-mono text-white bg-base px-2 py-0.5 rounded border border-border-subtle text-[11px] truncate max-w-xs">
-                                    {formattedAnswer}
-                                  </span>
+                                  <FormattedAnswerDisplay
+                                    formatted={formattedAnswer}
+                                    className={`${String(q.tipo).toLowerCase() === 'multipla_escolha' ? 'font-sans' : 'font-mono'} text-white bg-base px-2 py-0.5 rounded border border-border-subtle text-[11px] truncate max-w-xs`}
+                                  />
                                 </div>
                               )}
                             </div>
