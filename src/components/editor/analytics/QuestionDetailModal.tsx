@@ -19,6 +19,10 @@ import type {
   QuestionStudentStatus,
   DifficultyLevel,
 } from '@/types';
+import { formatAnalyticsAnswer } from '@/lib/answerFormat';
+import { FormattedAnswerDisplay } from './FormattedAnswerDisplay';
+
+export { formatSubmittedAnswer } from '@/lib/answerFormat';
 
 export interface QuestionDetailModalProps {
   question: QuestionAnalyticsItem | null;
@@ -73,27 +77,6 @@ const STUDENT_STATUS_BADGE: Record<
     icon: <Clock size={12} />,
   },
 };
-
-export function formatSubmittedAnswer(answer: unknown): string {
-  if (answer === null || answer === undefined) return '';
-  if (typeof answer === 'string') return answer;
-  if (Array.isArray(answer)) return answer.join(' | ');
-  if (typeof answer === 'object') {
-    try {
-      const record = answer as Record<string, unknown>;
-      const entries = Object.entries(record);
-      if (entries.length > 0 && entries.length <= 6) {
-        return entries
-          .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`)
-          .join(' • ');
-      }
-      return JSON.stringify(answer);
-    } catch {
-      return String(answer);
-    }
-  }
-  return String(answer);
-}
 
 export const QuestionDetailModal: React.FC<QuestionDetailModalProps> = ({
   question,
@@ -187,6 +170,9 @@ export const QuestionDetailModal: React.FC<QuestionDetailModalProps> = ({
   const activeStudentBreakdown = hasInlineDetails
     ? question.studentBreakdown ?? []
     : cachedDetail?.studentBreakdown ?? [];
+  const activeQuestion = hasInlineDetails ? question : cachedDetail?.question ?? question;
+  const activeAnswerContext = activeQuestion.answerContext ?? question.answerContext;
+  const isMultiplaEscolha = String(activeQuestion.tipo).toLowerCase() === 'multipla_escolha';
 
   const diffBadge = DIFFICULTY_BADGE[question.difficultyLevel] || DIFFICULTY_BADGE.facil;
 
@@ -345,16 +331,21 @@ export const QuestionDetailModal: React.FC<QuestionDetailModalProps> = ({
               ) : (
                 <div className="space-y-2.5">
                   {activeTopErrors.map((err, idx) => {
-                    const formatted = formatSubmittedAnswer(err.answer);
+                    const formatted = formatAnalyticsAnswer(
+                      err.answer,
+                      activeQuestion.tipo,
+                      activeAnswerContext
+                    );
                     return (
                       <div
                         key={idx}
                         className="p-3.5 bg-base border border-border-subtle rounded-xl space-y-2"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-semibold text-error bg-surface px-2.5 py-1 rounded border border-border-subtle truncate max-w-[240px]">
-                            {formatted}
-                          </span>
+                          <FormattedAnswerDisplay
+                            formatted={formatted}
+                            className={`${isMultiplaEscolha ? 'font-sans' : 'font-mono'} text-xs font-semibold text-error bg-surface px-2.5 py-1 rounded border border-border-subtle truncate max-w-[240px]`}
+                          />
                           <span className="font-mono text-xs font-bold text-warning shrink-0">
                             {err.count}x ({err.percentage}%)
                           </span>
@@ -393,7 +384,11 @@ export const QuestionDetailModal: React.FC<QuestionDetailModalProps> = ({
                   {activeStudentBreakdown.map((st) => {
                     const statusCfg =
                       STUDENT_STATUS_BADGE[st.status] || STUDENT_STATUS_BADGE.nao_iniciada;
-                    const lastAns = formatSubmittedAnswer(st.ultimaResposta);
+                    const lastAns = formatAnalyticsAnswer(
+                      st.ultimaResposta,
+                      activeQuestion.tipo,
+                      activeAnswerContext
+                    );
 
                     return (
                       <div
@@ -414,7 +409,19 @@ export const QuestionDetailModal: React.FC<QuestionDetailModalProps> = ({
                           </div>
                           <div className="text-[11px] text-text-muted">
                             {st.errosCount} erro(s) em {st.tentativasTotal} tentativa(s)
-                            {lastAns ? ` • Última: ${lastAns}` : ''}
+                            {lastAns.text ? (
+                              lastAns.parts || lastAns.tooltip ? (
+                                <>
+                                  {' • Última: '}
+                                  <FormattedAnswerDisplay
+                                    formatted={lastAns}
+                                    className={isMultiplaEscolha ? 'font-sans' : 'font-mono'}
+                                  />
+                                </>
+                              ) : (
+                                ` • Última: ${lastAns.text}`
+                              )
+                            ) : null}
                           </div>
                         </div>
 
