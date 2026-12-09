@@ -105,6 +105,7 @@ Estrutura hierárquica por fases e questões para exibição no modal:
   - `errosCount`: Total de tentativas incorretas nesta questão específica.
   - `tentativasTotal`: Total de submissões nesta questão.
   - `ultimaResposta`: Snapshot do campo `answer` da última tentativa do aluno.
+  - `answerContext?: QuestionAnswerContext`: Metadados contextuais derivados em memória (Zero-DDL) a partir da questão para tradução amigável de respostas no `StudentDetailModal` — mapeando frases de Diagramação para índices ordenados (`F1: P • F2: C` com texto completo em tooltip) e opções de Múltipla Escolha para o texto da alternativa (com texto completo em tooltip), sem expor IDs internos (`f_*`, `opt_*`).
 
 ---
 
