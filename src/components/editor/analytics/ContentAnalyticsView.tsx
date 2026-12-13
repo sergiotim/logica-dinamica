@@ -101,6 +101,7 @@ export function deriveFallbackContentAnalytics(
             enunciado: q.enunciado,
             topico: q.topico,
             tipo: q.tipo,
+            ...(q.answerContext ? { answerContext: q.answerContext } : {}),
             totalStudents,
             attemptedCount: 0,
             resolvedCount: 0,
