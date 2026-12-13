@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { buildRealStudentUserWhere } from '@/lib/teacherAuth';
 import type {
   Phase,
   Question,
@@ -235,13 +236,18 @@ export async function getPhaseDeletionImpact(phaseId: string): Promise<PhaseDele
     return null;
   }
 
+  const studentSubmissionWhere = {
+    question: { phaseId },
+    user: buildRealStudentUserWhere(),
+  };
+
   const [submissionsCount, groupedStudents] = await Promise.all([
     prisma.submission.count({
-      where: { question: { phaseId } },
+      where: studentSubmissionWhere,
     }),
     prisma.submission.groupBy({
       by: ['userId'],
-      where: { question: { phaseId } },
+      where: studentSubmissionWhere,
     }),
   ]);
 
@@ -511,13 +517,18 @@ export async function getQuestionDeletionImpact(
     return null;
   }
 
+  const studentSubmissionWhere = {
+    questionId,
+    user: buildRealStudentUserWhere(),
+  };
+
   const [submissionsCount, groupedStudents] = await Promise.all([
     prisma.submission.count({
-      where: { questionId },
+      where: studentSubmissionWhere,
     }),
     prisma.submission.groupBy({
       by: ['userId'],
-      where: { questionId },
+      where: studentSubmissionWhere,
     }),
   ]);
 

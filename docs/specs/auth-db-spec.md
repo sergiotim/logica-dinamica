@@ -50,8 +50,9 @@ O sistema define duas roles no enum do Prisma: `STUDENT` e `TEACHER`.
 - **Restrições:** Acesso estritamente bloqueado à rota `/editor` e endpoints de escrita administrativa.
 
 ### 4.2. Professores (`TEACHER`)
-- **Atribuição:** Gerenciada no código via variáveis de ambiente `TEACHER_EMAILS` e `ADMIN_EMAILS` (lista de e-mails separados por vírgula).
-- **Mecanismo de Atribuição no Login:** No callback `signIn` e `session` do NextAuth, se o e-mail do usuário constar na lista configurada, a role é imediatamente promovida para `TEACHER` no banco de dados e refletida no token de sessão.
+- **Atribuição:** Gerenciada via variável de ambiente `TEACHER_EMAILS` (lista de e-mails separados por vírgula) e normalizada pelo helper centralizado `src/lib/teacherAuth.ts` (`getTeacherEmails()`, `isTeacherEmail()`, `isTeacherSessionUser()`). Em ambiente `VERCEL_ENV=preview`, também é possível autenticar como `Professor (Preview)` (`preview-teacher@logica-dinamica.local`).
+- **Mecanismo de Atribuição e Sincronização no Login:** No callback `jwt` do NextAuth (executado após o `PrismaAdapter` garantir o usuário persistido), contas Google têm `User.role` sincronizado no PostgreSQL (`STUDENT` ↔ `TEACHER`, dentro de `try/catch` para não bloquear o login em caso de falha transitória), além de refletir o papel no token JWT e na `session`.
+- **Isolamento no Modo Estudo (`/`):** Professores (`role = 'TEACHER'`, contas de `TEACHER_EMAILS` ou `Professor (Preview)`) podem testar questões normalmente na interface, sem gravar na tabela `Submission`: `GET /api/submissions` retorna `200 { submissions: [] }` e `POST /api/submissions` retorna `200 { success: true, persisted: false }` sem persistir.
 - **Permissões:**
   - Acesso total ao Modo Editor (`/editor`).
   - Criar, editar, reordenar, importar e excluir fases e questões com persistência remota granular no Neon DB via `/api/phases/*` (`POST /api/phases`, `PATCH /api/phases/[id]`, `GET /api/phases/[id]/impact`, `DELETE /api/phases/[id]`, `PATCH /api/phases/reorder`, `POST /api/phases/import`) e `/api/questions/*` (`POST /api/phases/[id]/questions`, `PATCH /api/questions/[id]`, `GET /api/questions/[id]/impact`, `DELETE /api/questions/[id]`, `PATCH /api/phases/[id]/questions/reorder`).

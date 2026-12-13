@@ -3,12 +3,17 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getUserSubmissions, saveUserSubmission } from '@/lib/db';
 import { prisma } from '@/lib/prisma';
+import { isTeacherSessionUser } from '@/lib/teacherAuth';
 
 export async function GET() {
   try {
     const session = await getServerSession(authOptions);
     if (!session?.user?.email) {
       return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
+    }
+
+    if (isTeacherSessionUser(session.user)) {
+      return NextResponse.json({ submissions: [] });
     }
 
     let userId = session.user.id;
@@ -44,6 +49,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Não autenticado' }, { status: 401 });
     }
 
+    if (isTeacherSessionUser(session.user)) {
+      return NextResponse.json({ success: true, persisted: false });
+    }
+
     let userId = session.user.id;
     if (!userId) {
       const user = await prisma.user.findUnique({
@@ -76,7 +85,7 @@ export async function POST(req: Request) {
       answer: answer ?? null,
     });
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, persisted: true });
   } catch (error: unknown) {
     console.error('Erro ao registrar submissão:', error);
     const message = error instanceof Error ? error.message : 'Erro ao registrar resposta';
