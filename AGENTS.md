@@ -258,3 +258,31 @@ Ao trabalhar com itens arrastáveis no Editor (`PhaseSidebar` e `QuestionList`):
 2. **Manutenção de Contratos de Tipos:** Ao criar ou modificar componentes, garanta que os tipos em `src/types/index.ts` sejam respeitados e mantidos atualizados.
 3. **Não Mascarar Erros:** Em caso de falha de teste ou build, analise a causa raiz no código/componente ao invés de alterar asserções ou suprimir erros.
 4. **Documentação como Referência:** Sempre consulte os arquivos em `docs/` e `docs/specs/` antes de alterar schemas ou comportamentos da interface.
+
+---
+
+## 9. Fluxo de Pull Requests e Pilhas de PRs (Stacked PRs)
+
+1. **PRs Pequenos e Revisáveis por Humanos:**
+   - Todo PR deve ser **pequeno, atômico e de responsabilidade única** (ex.: separar contratos/backend, testes, componentes de UI e documentação em PRs distintos quando a mudança crescer).
+   - Evite PRs extensos ou com mudanças não relacionadas (como refatorações fora de escopo): o diff deve ser tranquilo para um revisor humano ler, validar e solicitar ajustes sem sobrecarga cognitiva.
+
+2. **Descrição Clara, Objetiva e Sem "Encher Linguiça":**
+   - A descrição do PR deve explicar **o quê** mudou e **por quê**, além de incluir um **passo a passo objetivo de como testar** as alterações (comandos ou fluxo na UI).
+   - Seja direto e conciso: nada de texto genérico, repetições do diff linha a linha ou preenchimento desnecessário.
+
+3. **Criação Encadeada (Stacked PRs):**
+   - Ao dividir uma tarefa em uma pilha de PRs, cada branch deve nascer da anterior e o PR deve apontar para a branch anterior (nunca pular etapas):
+     - `PR #1` (`branch-1`) → base: `development`
+     - `PR #2` (`branch-2`, criada a partir de `branch-1`) → base: `branch-1`
+     - `PR #3` (`branch-3`, criada a partir de `branch-2`) → base: `branch-2`
+   - Isso garante que o *Files changed* de cada PR exiba exclusivamente as alterações daquela etapa.
+
+4. **Ordem de Revisão e Propagação de Correções:**
+   - Revisões e correções seguem **de baixo para cima** (`#1` → `#2` → `#3`).
+   - Toda correção aplicada em uma branch intermediária (`branch-k`) deve ser **imediatamente propagada** para todas as branches acima dela na pilha (`branch-(k+1)`, etc.) via `git merge` ou `git rebase`.
+
+5. **Ordem de Merge (Bottom-Up):**
+   - O merge na `development` deve ser feito **sempre de baixo para cima** (`#1` → `#2` → `#3`), um PR por vez.
+   - Após mergear um PR, a branch deve ser deletada (preferencialmente com *"Automatically delete head branches"* ativo no GitHub) para que o próximo PR da pilha tenha sua base reapontada automaticamente para `development`.
+   - Caso a base do próximo PR não seja atualizada automaticamente após o merge do anterior, atualize-a explicitamente (`gh pr edit <numero> --base development`) e atualize a branch antes de prosseguir com o próximo merge.
