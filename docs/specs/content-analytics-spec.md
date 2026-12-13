@@ -270,7 +270,7 @@ Ao clicar em uma questão ou no botão `"Raio-X"`:
 | :--- | :--- |
 | **Curso sem nenhuma submissão ainda:** | Todos os cards Spotlight exibem estado neutro (`"Sem dados suficientes"`), `difficultyLevel` inicia como `'facil'` (`0%` erro) e as tabelas mostram `0 tentativas` sem divisão por zero (`NaN`). |
 | **Apenas 1 fase ativa possui submissões:** | A fase aparece como referência com suas métricas reais, sem erro de referência nula em `hardestPhase` ou `easiestPhase`. |
-| **Questão de Tabela-Verdade ou Diagramação no Top Erros:** | O formatador converte arrays (`["V", "F", ...]`) e objetos (`{"f1": "P", "f2": "C"}`) em strings legíveis (`V | F | ...` ou `f1: P, f2: C`) em vez de exibir `[object Object]`. |
+| **Questão de Tabela-Verdade, Diagramação ou Múltipla Escolha no Top Erros e Raio-X:** | O formatador converte arrays de Tabela-Verdade (`["V", "F", ...]`) em `V \| F \| ...`, traduz respostas de Diagramação para índices legíveis pela ordem das frases (`F1: P • F2: C`) com texto completo em `title` (tooltip) via `answerContext`, e exibe o texto limpo/resumido da alternativa selecionada em Múltipla Escolha (com texto completo em `title`), sem expor IDs internos (`f_*`, `opt_*`) ou `[object Object]`. |
 | **Fases ou questões ocultas (`oculta: true`):** | São ignoradas nos cálculos de dificuldade ativa, mantendo total consistência com a visão de estudantes. |
 
 ---

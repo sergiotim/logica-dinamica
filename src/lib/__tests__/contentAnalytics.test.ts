@@ -498,5 +498,79 @@ describe('contentAnalytics (SPEC-009 / Issue #15 - TDD Fase Vermelha)', () => {
       expect(detail.question.questionId).toBe('q1');
       expect(detail.question.rapidGuessCount).toBe(1);
     });
+
+    it('deve retornar answerContext com frases na ordem da questão para DIAGRAMACAO mantendo respostas brutas', async () => {
+      const frases = [
+        { id: 's1', texto: 'Chove' },
+        { id: 'f_abc123', texto: 'Molha' },
+      ];
+      (prisma.question.findUnique as jest.Mock).mockResolvedValue({
+        id: 'q-diag',
+        phaseId: 'fase-1',
+        type: 'DIAGRAMACAO',
+        topic: 'Diagramação',
+        enunciado: 'Classifique as frases',
+        order: 0,
+        content: { frases },
+        phase: { id: 'fase-1', title: 'Fase 1', order: 0 },
+      });
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([
+        { id: 'u1', name: 'Ana', email: 'ana@test.com', role: 'STUDENT', image: null },
+      ]);
+      (prisma.submission.findMany as jest.Mock).mockResolvedValue([
+        { id: 'sub-1', userId: 'u1', questionId: 'q-diag', isCorrect: false, answer: { s1: 'C', f_abc123: 'P' }, createdAt: new Date('2026-10-18T10:00:00.000Z') },
+      ]);
+
+      const detail = await getQuestionDetailAnalytics('q-diag');
+
+      expect(detail.question.answerContext).toEqual({ frases });
+      expect(detail.studentBreakdown[0].ultimaResposta).toEqual({ s1: 'C', f_abc123: 'P' });
+      expect(detail.topErrors[0].answer).toEqual({ s1: 'C', f_abc123: 'P' });
+    });
+
+    it('deve retornar answerContext com opcoes para MULTIPLA_ESCOLHA e undefined para TABELA_VERDADE/FORMALIZACAO', async () => {
+      const opcoes = [
+        { id: 'opt_1', texto: 'Tautologia' },
+        { id: 'opt_2', texto: 'Contradição' },
+      ];
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([]);
+      (prisma.submission.findMany as jest.Mock).mockResolvedValue([]);
+
+      (prisma.question.findUnique as jest.Mock).mockResolvedValueOnce({
+        id: 'q-me',
+        phaseId: 'fase-1',
+        type: 'MULTIPLA_ESCOLHA',
+        topic: 'Classificação',
+        enunciado: 'Qual a classificação?',
+        order: 0,
+        content: { opcoes },
+        phase: { id: 'fase-1', title: 'Fase 1', order: 0 },
+      });
+      expect((await getQuestionDetailAnalytics('q-me')).question.answerContext).toEqual({ opcoes });
+
+      (prisma.question.findUnique as jest.Mock).mockResolvedValueOnce({
+        id: 'q-tv',
+        phaseId: 'fase-1',
+        type: 'TABELA_VERDADE',
+        topic: 'Tabela',
+        enunciado: 'Resolva P ∧ Q',
+        order: 1,
+        content: { expressao: 'P ∧ Q' },
+        phase: { id: 'fase-1', title: 'Fase 1', order: 0 },
+      });
+      expect((await getQuestionDetailAnalytics('q-tv')).question.answerContext).toBeUndefined();
+
+      (prisma.question.findUnique as jest.Mock).mockResolvedValueOnce({
+        id: 'q-form',
+        phaseId: 'fase-1',
+        type: 'FORMALIZACAO',
+        topic: 'Formalização',
+        enunciado: 'Formalize',
+        order: 2,
+        content: {},
+        phase: { id: 'fase-1', title: 'Fase 1', order: 0 },
+      });
+      expect((await getQuestionDetailAnalytics('q-form')).question.answerContext).toBeUndefined();
+    });
   });
 });
