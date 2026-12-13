@@ -220,6 +220,16 @@ export type QuestionStudentStatus =
   | 'pendente_com_erros'
   | 'nao_iniciada';
 
+export interface QuestionAnswerOptionRef {
+  id: string;
+  texto: string;
+}
+
+export interface QuestionAnswerContext {
+  frases?: QuestionAnswerOptionRef[];
+  opcoes?: QuestionAnswerOptionRef[];
+}
+
 export interface StudentQuestionDetail {
   questionId: string;
   enunciado: string;
@@ -229,6 +239,7 @@ export interface StudentQuestionDetail {
   errosCount: number;
   tentativasTotal: number;
   ultimaResposta: unknown;
+  answerContext?: QuestionAnswerContext;
 }
 
 export interface StudentPhaseDetail {
@@ -351,6 +362,7 @@ export interface QuestionAnalyticsItem {
   rapidGuessCount: number;
   difficultyScore: number;
   difficultyLevel: DifficultyLevel;
+  answerContext?: QuestionAnswerContext;
   topErrors?: CommonErrorItem[];
   studentBreakdown?: QuestionStudentBreakdownItem[];
 }

@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { isPreviewUserEmail, PREVIEW_EMAIL_DOMAIN } from '@/lib/previewAuth';
+import { extractQuestionAnswerContext } from '@/lib/answerFormat';
 import type {
   GlobalAnalyticsData,
   PhaseAnalytics,
@@ -258,6 +259,7 @@ function buildStudentMetricItem(
       type: string;
       topic: string;
       enunciado: string;
+      content?: unknown;
     }[];
   }[],
   allActiveQuestions: { id: string }[],
@@ -330,6 +332,8 @@ function buildStudentMetricItem(
         status = 'pendente_com_erros';
       }
 
+      const answerContext = extractQuestionAnswerContext(q.type, q.content);
+
       return {
         questionId: q.id,
         enunciado: q.enunciado,
@@ -339,6 +343,7 @@ function buildStudentMetricItem(
         errosCount,
         tentativasTotal,
         ultimaResposta,
+        ...(answerContext ? { answerContext } : {}),
       };
     });
 
@@ -1657,6 +1662,8 @@ export async function getQuestionDetailAnalytics(
           .slice(0, 5)
       : [];
 
+  const answerContext = extractQuestionAnswerContext(question.type, question.content);
+
   const qItem: QuestionAnalyticsItem = {
     questionId: question.id,
     phaseId: question.phaseId,
@@ -1685,6 +1692,7 @@ export async function getQuestionDetailAnalytics(
     difficultyLevel,
     topErrors,
     studentBreakdown,
+    ...(answerContext ? { answerContext } : {}),
   };
 
   return {
