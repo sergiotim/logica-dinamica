@@ -286,3 +286,13 @@ Ao trabalhar com itens arrastáveis no Editor (`PhaseSidebar` e `QuestionList`):
    - O merge na `development` deve ser feito **sempre de baixo para cima** (`#1` → `#2` → `#3`), um PR por vez.
    - Após mergear um PR, a branch deve ser deletada (preferencialmente com *"Automatically delete head branches"* ativo no GitHub) para que o próximo PR da pilha tenha sua base reapontada automaticamente para `development`.
    - Caso a base do próximo PR não seja atualizada automaticamente após o merge do anterior, atualize-a explicitamente (`gh pr edit <numero> --base development`) e atualize a branch antes de prosseguir com o próximo merge.
+
+---
+
+## 10. Padrão de Issues
+
+Toda issue deve ser objetiva e conter **exclusivamente** os itens obrigatórios — **não incluir** seções opcionais como *Causa raiz*, *Proposta de solução*, *Fora de escopo* ou detalhes de implementação:
+
+1. **Problema / Contexto:** Descrição clara do erro ou da necessidade e seu impacto.
+2. **Como reproduzir** *(obrigatório para bugs)*: Passo a passo numerado para reproduzir o comportamento atual, além do comportamento esperado.
+3. **Critérios de aceitação:** Lista em checkboxes (`- [ ]`) com condições objetivas e verificáveis que definem quando a issue está concluída.
