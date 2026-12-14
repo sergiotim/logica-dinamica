@@ -146,6 +146,8 @@ Tanto os alertas de impacto de exclusão (`getPhaseDeletionImpact`, `getQuestion
 
 No Lobby do Modo Estudo (`src/app/page.tsx`), cada fase calcula seu progresso em tempo de renderização:
 
+> **Comportamento para professores (`isTeacher`):** quando autenticado como professor (ou enquanto `status === 'loading'`), o Modo Estudo omite as chamadas a `GET /api/submissions` e `POST /api/submissions`, mantendo validação, feedback visual, progresso em memória durante a sessão e navegação entre questões funcionando normalmente sem gravar dados no banco.
+
 ```tsx
 const questoesFase = fase.questoes || [];
 const concluidasCount = questoesFase.filter((q) => completedQuestionIds.has(q.id)).length;

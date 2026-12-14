@@ -90,7 +90,7 @@ function PhaseCard({ fase, index, completedCount, isCompleted, isLocked, startPh
 }
 
 export default function Home() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const isTeacher = session?.user?.role === 'TEACHER';
 
   const [currentView, setCurrentView] = useState<ViewState>('lobby');
@@ -99,7 +99,9 @@ export default function Home() {
   const [currentIndex, setCurrentIndex] = useState(0);
 
   const [phases, setPhases] = useState<Phase[]>([]);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [phasesLoaded, setPhasesLoaded] = useState(false);
+  const [submissionsLoaded, setSubmissionsLoaded] = useState(false);
+  const isLoaded = phasesLoaded && submissionsLoaded;
 
   const [diagramacaoAnswer, setDiagramacaoAnswer] = useState<Record<string, string>>({});
   const [tabelaAnswer, setTabelaAnswer] = useState<Record<string, string>>({});
@@ -118,22 +120,49 @@ export default function Home() {
   const [showExitModal, setShowExitModal] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
+
     // 1. Carrega local imediatamente para referências
     const state = loadEditorState();
     setPhases(state.phases);
 
     // 2. Sincroniza fases atualizadas do Neon PostgreSQL
-    const p1 = fetchPhasesApi()
+    fetchPhasesApi()
       .then((dbPhases) => {
-        setPhases(dbPhases);
+        if (!cancelled) {
+          setPhases(dbPhases);
+        }
       })
       .catch((err) => {
         console.warn('Sincronização com o banco falhou, usando cache local:', err.message);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setPhasesLoaded(true);
+        }
       });
 
-    // 3. Sincroniza submissões salvas do aluno logado
-    const p2 = fetchUserSubmissionsApi()
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (status === 'loading') {
+      return;
+    }
+
+    if (isTeacher || status === 'unauthenticated') {
+      setSubmissionsLoaded(true);
+      return;
+    }
+
+    let cancelled = false;
+
+    // 3. Sincroniza submissões salvas apenas para estudantes autenticados
+    fetchUserSubmissionsApi()
       .then((subs) => {
+        if (cancelled) return;
         const correctIds = new Set(
           subs.filter((s) => s.isCorrect).map((s) => s.questionId),
         );
@@ -141,13 +170,17 @@ export default function Home() {
       })
       .catch((err) => {
         console.warn('Sincronização de submissões falhou:', err.message);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSubmissionsLoaded(true);
+        }
       });
-      
-    // Apenas renderiza a UI após obter as submissões (evita flashing de fases)
-    Promise.all([p1, p2]).finally(() => {
-      setIsLoaded(true);
-    });
-  }, []);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [status, isTeacher]);
 
   // Filtra fases e questões visíveis para os alunos no Modo Estudo
   const visiblePhases = phases
@@ -304,16 +337,11 @@ export default function Home() {
           return next;
         });
 
-        let rawAnswer: unknown = null;
-        if (question.tipo === 'formalizacao') rawAnswer = formalizacaoAnswer;
-        else if (question.tipo === 'formalizacao_argumento') rawAnswer = argumentoAnswer;
-        else if (question.tipo === 'diagramacao') rawAnswer = diagramacaoAnswer;
-        else if (question.tipo === 'tabela_verdade') rawAnswer = tabelaAnswer;
-        else if (question.tipo === 'multipla_escolha') rawAnswer = multiplaAnswer;
-
-        saveUserSubmissionApi(question.id, true, rawAnswer).catch((err: unknown) => {
-          console.warn('Erro ao salvar submissão no banco:', err instanceof Error ? err.message : err);
-        });
+        if (!isTeacher && status !== 'loading') {
+          saveUserSubmissionApi(question.id, true, rawAnswer).catch((err: unknown) => {
+            console.warn('Erro ao salvar submissão no banco:', err instanceof Error ? err.message : err);
+          });
+        }
       }
     } else {
       setFeedback({
@@ -322,7 +350,7 @@ export default function Home() {
       });
       triggerShake();
 
-      if (question) {
+      if (question && !isTeacher && status !== 'loading') {
         saveUserSubmissionApi(question.id, false, rawAnswer).catch((err: unknown) => {
           console.warn('Erro ao salvar tentativa incorreta no banco:', err instanceof Error ? err.message : err);
         });
