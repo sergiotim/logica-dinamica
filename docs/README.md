@@ -55,3 +55,4 @@ Este diretório segue o modelo **Docs-as-Code**: toda documentação técnica, a
 ### Guias Operacionais (`docs/guides/`)
 - [CI/CD, Neon PostgreSQL e Prisma](./guides/cicd-neon-prisma.md)
 - [Responsividade Mobile](./guides/responsividade-mobile.md)
+- [Fluxo de PRs (Stacked PRs) e Padrão de Issues](./guides/git-pr-issues.md)
