@@ -10,7 +10,7 @@ export const metadata = {
 export const dynamic = 'force-dynamic';
 
 export default async function AnalyticsPage() {
-  const analyticsData = await getStudentAnalyticsOverview();
+  const analyticsData = await getStudentAnalyticsOverview({ page: 1, pageSize: 10 });
 
   return <StudentAnalyticsDashboard initialData={analyticsData} />;
 }

@@ -7,6 +7,13 @@ O formato baseia-se no padrão da indústria para registros de alterações (Kee
 ## [Unreleased]
 
 ### Adicionado (Added)
+- **Paginação Server-Side e Lazy Loading Completo no Dashboard de Analytics (Issue #15 / ADR-004):**
+  - `GET /api/analytics/students`: paginação server-side da tabela de estudantes com suporte a filtros, busca e ordenação.
+  - `GET /api/analytics/content`: lazy loading e paginação dupla da aba Conteúdo (fases e questões).
+  - `GET /api/analytics/questions/[id]`: lazy loading sob demanda do Raio-X da Questão.
+  - Cache em memória nos modais de detalhes (`StudentDetailModal` e `QuestionDetailModal`) para evitar requisições repetidas na mesma sessão.
+  - Componente `PaginationBar.tsx` (`src/components/editor/analytics/PaginationBar.tsx`) para controles de paginação reutilizáveis.
+  - Helper `checkTeacherAuth()` (`src/lib/apiAuth.ts`) para padronização da verificação de autenticação e RBAC docente nos endpoints de API.
 - **Sincronização Granular de Operações em Questões Individuais (Issue #6 / ADR-003):**
   - `POST /api/phases/[id]/questions` (`createQuestionInDb`): criação unitária de questão com cálculo de ordem via `_max.order + 1` (`201 Created`, `404` se fase inexistente, `409` em duplicidade).
   - `PATCH /api/questions/[id]` (`updateQuestionInDb`): atualização exclusiva de conteúdo, enunciado, tópico e visibilidade (`oculta`) da questão alvo sem reescrever outras questões ou a fase pai.
@@ -34,12 +41,16 @@ O formato baseia-se no padrão da indústria para registros de alterações (Kee
 - **Fluxo Monolítico Destrutivo:** removidos `syncPhasesToDb` (`src/lib/db.ts`), `savePhasesApi` (`src/lib/api.ts`) e `persistState` (`src/app/editor/page.tsx`), eliminando `phase.deleteMany({ id: { notIn } })` e o risco de perda em cascata de fases/submissões em abas defasadas.
 
 ### Corrigido (Fixed)
+- **Formatação Amigável de Respostas nos Modais de Raio-X (Issue #31):**
+  - `QuestionDetailModal` e `StudentDetailModal` agora traduzem respostas de Diagramação para índices legíveis (`F1: P • F2: C`) e respostas de Múltipla Escolha para o texto limpo/resumido da alternativa selecionada (com texto completo em `title`/tooltip via `answerContext`), evitando a exposição de IDs internos (`f_*`, `opt_*`).
 - **Isolamento de Conteúdo Oculto no Analytics de Estudantes (Issue #10):**
   - `getStudentAnalyticsOverview` e `getStudentDetailAnalytics` (`src/lib/analytics.ts`) agora filtram as submissões pelo conjunto de questões ativas (`!fase.oculta && !questao.oculta`) via helpers compartilhados (`filterActivePhasesWithQuestions` e `buildStudentMetricItem`), evitando que erros e datas de atividade de fases/questões ocultas inflam `totalErros`, `ultimaAtividade` (inclusive no cabeçalho do Raio-X) e distorçam o KPI `naoIniciadosTotal`, sem remover registros históricos de `Submission` no PostgreSQL.
 - **Falso Positivo na Importação:** `handleImportPackage` agora exibe toast de sucesso apenas após confirmação `201 Created` de todos os lotes no banco.
 - **Colisão de `order` após exclusões:** `syncSinglePhaseToDb` passou a usar `aggregate({ _max: { order: true } })` em vez de `count()`.
 
 ### Testes (Tests)
+- Novos testes cobrindo a formatação amigável de respostas de Diagramação e Múltipla Escolha e a exibição nos modais de Raio-X (`answerFormat.test.ts` e `AnalyticsAnswerFormatting.test.tsx`).
+- Novos testes TDD cobrindo paginação server-side, lazy loading e rotas de analytics (`apiContentAnalytics.test.ts`, `apiStudentAnalytics.test.ts`, `AnalyticsPage.test.tsx` e `ContentAnalyticsPagination.test.tsx`).
 - Suíte atualizada com 4 novos testes de regressão em `src/lib/__tests__/studentAnalytics.test.ts` cobrindo isolamento de fases/questões ocultas na visão de Estudantes e no Raio-X (Issue #10).
 - Suíte expandida para **34 suítes / 434 testes** com cobertura TDD completa para fases e questões (`db.test.ts`, `dbQuestions.test.ts`, `exportImport.test.ts`, `apiPhases.test.ts`, `apiPhaseId.test.ts`, `apiPhaseStructural.test.ts`, `apiQuestions.test.ts`, `EditorPhaseSync.test.tsx` e `EditorQuestionSync.test.tsx`).
 

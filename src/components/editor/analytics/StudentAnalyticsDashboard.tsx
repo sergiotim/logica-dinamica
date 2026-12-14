@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -16,18 +16,31 @@ import {
   Eye,
   GraduationCap,
   Layers,
-  ChevronLeft,
-  ChevronRight,
+  Loader2,
 } from 'lucide-react';
 import type {
   StudentAnalyticsOverviewData,
   StudentMetricItem,
+  ContentAnalyticsOverviewData,
+  ContentAnalyticsQueryOptions,
+  PaginationMeta,
 } from '@/types';
+import {
+  fetchStudentAnalyticsPageApi,
+  fetchContentAnalyticsApi,
+} from '@/lib/api';
 import { StudentDetailModal } from './StudentDetailModal';
+import { PaginationBar } from './PaginationBar';
 import {
   ContentAnalyticsView,
   deriveFallbackContentAnalytics,
 } from './ContentAnalyticsView';
+
+const ContentViewWithQuery = ContentAnalyticsView as React.ComponentType<{
+  data: ContentAnalyticsOverviewData;
+  onQueryChange?: (query: ContentAnalyticsQueryOptions) => void;
+  isLoading?: boolean;
+}>;
 
 export interface StudentAnalyticsDashboardProps {
   initialData: StudentAnalyticsOverviewData;
@@ -57,26 +70,200 @@ function formatDate(dateStr: string | null): string {
 export const StudentAnalyticsDashboard: React.FC<StudentAnalyticsDashboardProps> = ({
   initialData,
 }) => {
+  const isServerPaginated = Boolean(initialData.pagination);
+
   const [activePerspective, setActivePerspective] =
     useState<AnalyticsPerspective>('estudantes');
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<FilterStatus>('todos');
   const [sortField, setSortField] = useState<SortField>('name');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const [selectedStudent, setSelectedStudent] = useState<StudentMetricItem | null>(null);
 
+  // Estados de Paginação (SPEC-009 / SPEC-010)
+  const [pageSize, setPageSize] = useState<number>(initialData.pagination?.pageSize ?? 10);
+  const [currentPage, setCurrentPage] = useState<number>(initialData.pagination?.page ?? 1);
+
+  // Estados Server-Side de Estudantes (Issue #15)
+  const [studentsData, setStudentsData] = useState<StudentMetricItem[]>(
+    () => initialData.students || []
+  );
+  const [paginationMeta, setPaginationMeta] = useState<PaginationMeta | null>(
+    () => initialData.pagination ?? null
+  );
+  const [isLoadingStudents, setIsLoadingStudents] = useState<boolean>(false);
+  const [studentsError, setStudentsError] = useState<string | null>(null);
+  const [studentsRetryCount, setStudentsRetryCount] = useState<number>(0);
+
+  // Estados Lazy Loading de Conteúdo & Dificuldade (Issue #15)
+  const [contentData, setContentData] = useState<ContentAnalyticsOverviewData | null>(
+    () => initialData.contentAnalytics ?? null
+  );
+  const [isLoadingContent, setIsLoadingContent] = useState<boolean>(false);
+  const [contentError, setContentError] = useState<string | null>(null);
+  const [contentQuery, setContentQuery] = useState<ContentAnalyticsQueryOptions>({
+    phasePage: 1,
+    phasePageSize: 6,
+    questionPage: 1,
+    questionPageSize: 10,
+    lens: 'mais_dificeis',
+    type: 'todos',
+  });
+  const contentAbortControllerRef = useRef<AbortController | null>(null);
+
   const students = useMemo(() => initialData.students || [], [initialData.students]);
 
-  const contentData = useMemo(() => {
-    if (initialData.contentAnalytics) {
-      return initialData.contentAnalytics;
-    }
-    return deriveFallbackContentAnalytics(students);
-  }, [initialData.contentAnalytics, students]);
+  const initialQueryKey = useMemo(() => {
+    const p = initialData.pagination;
+    return JSON.stringify({
+      page: p?.page ?? 1,
+      pageSize: p?.pageSize ?? 10,
+      search: '',
+      status: 'todos',
+      sortField: 'name',
+      sortDirection: 'asc',
+      retry: 0,
+    });
+  }, [initialData.pagination]);
 
-  // Estados de Paginação (SPEC-009 / SPEC-010)
-  const [pageSize, setPageSize] = useState<number>(10);
-  const [currentPage, setCurrentPage] = useState<number>(1);
+  const lastStudentsQueryKeyRef = useRef<string>(initialQueryKey);
+
+  // Debounce de 250ms para busca no modo server-paginated
+  useEffect(() => {
+    if (!isServerPaginated) return;
+    if (searchTerm === debouncedSearchTerm) return;
+
+    const timer = setTimeout(() => {
+      setDebouncedSearchTerm(searchTerm);
+      setCurrentPage(1);
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [isServerPaginated, searchTerm, debouncedSearchTerm]);
+
+  // Busca paginada no servidor quando filtros, ordenação, página ou busca debounced mudarem
+  useEffect(() => {
+    if (!isServerPaginated) return;
+
+    const currentQueryKey = JSON.stringify({
+      page: currentPage,
+      pageSize,
+      search: debouncedSearchTerm,
+      status: filterStatus,
+      sortField,
+      sortDirection,
+      retry: studentsRetryCount,
+    });
+
+    if (currentQueryKey === lastStudentsQueryKeyRef.current) {
+      return;
+    }
+
+    lastStudentsQueryKeyRef.current = currentQueryKey;
+    const controller = new AbortController();
+    setIsLoadingStudents(true);
+    setStudentsError(null);
+
+    fetchStudentAnalyticsPageApi(
+      {
+        page: currentPage,
+        pageSize,
+        search: debouncedSearchTerm.trim() || undefined,
+        status: filterStatus,
+        sortField,
+        sortDirection,
+        includeKpis: false,
+      },
+      controller.signal
+    )
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setStudentsData(data.students || []);
+        if (data.pagination) {
+          setPaginationMeta(data.pagination);
+        }
+        setIsLoadingStudents(false);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível carregar a lista de estudantes.';
+        setStudentsError(message);
+        setIsLoadingStudents(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    isServerPaginated,
+    currentPage,
+    pageSize,
+    debouncedSearchTerm,
+    filterStatus,
+    sortField,
+    sortDirection,
+    studentsRetryCount,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      contentAbortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const loadContentAnalytics = useCallback(async (query: ContentAnalyticsQueryOptions) => {
+    if (contentAbortControllerRef.current) {
+      contentAbortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    contentAbortControllerRef.current = controller;
+
+    setIsLoadingContent(true);
+    setContentError(null);
+
+    try {
+      const data = await fetchContentAnalyticsApi(query, controller.signal);
+      if (controller.signal.aborted) return;
+      setContentData(data);
+      setIsLoadingContent(false);
+    } catch (err: unknown) {
+      if (controller.signal.aborted) return;
+      if (err instanceof Error && err.name === 'AbortError') return;
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível carregar as análises de conteúdo.';
+      setContentError(message);
+      setIsLoadingContent(false);
+    }
+  }, []);
+
+  const handleSelectContentPerspective = () => {
+    setActivePerspective('conteudo');
+    if (contentData !== null || isLoadingContent) {
+      return;
+    }
+
+    if (!isServerPaginated && initialData.students.some((s) => (s.fases?.length ?? 0) > 0)) {
+      setContentData(deriveFallbackContentAnalytics(initialData.students));
+      return;
+    }
+
+    void loadContentAnalytics(contentQuery);
+  };
+
+  const handleContentQueryChange = useCallback(
+    (nextQuery: ContentAnalyticsQueryOptions) => {
+      setContentQuery(nextQuery);
+      void loadContentAnalytics(nextQuery);
+    },
+    [loadContentAnalytics]
+  );
 
   // Filtragem e Busca
   const filteredStudents = useMemo(() => {
@@ -131,11 +318,14 @@ export const StudentAnalyticsDashboard: React.FC<StudentAnalyticsDashboardProps>
       setSortField(field);
       setSortDirection('asc');
     }
+    setCurrentPage(1);
   };
 
   const handleSearchChange = (value: string) => {
     setSearchTerm(value);
-    setCurrentPage(1);
+    if (!isServerPaginated) {
+      setCurrentPage(1);
+    }
   };
 
   const handleFilterChange = (status: FilterStatus) => {
@@ -148,18 +338,29 @@ export const StudentAnalyticsDashboard: React.FC<StudentAnalyticsDashboardProps>
     setCurrentPage(1);
   };
 
-  // Pipeline de Paginação (SPEC-009)
-  const totalFilteredCount = sortedStudents.length;
-  const totalPages = Math.max(1, Math.ceil(totalFilteredCount / pageSize));
-  const safeCurrentPage = Math.min(currentPage, totalPages);
+  // Pipeline de Paginação (SPEC-009 / SPEC-010)
+  const localTotalFilteredCount = sortedStudents.length;
+  const localTotalPages = Math.max(1, Math.ceil(localTotalFilteredCount / pageSize));
+  const safeCurrentPage = Math.min(currentPage, localTotalPages);
 
-  const paginatedStudents = useMemo(() => {
+  const localPaginatedStudents = useMemo(() => {
     const startIndex = (safeCurrentPage - 1) * pageSize;
     return sortedStudents.slice(startIndex, startIndex + pageSize);
   }, [sortedStudents, safeCurrentPage, pageSize]);
 
-  const startRecord = totalFilteredCount === 0 ? 0 : (safeCurrentPage - 1) * pageSize + 1;
-  const endRecord = Math.min(safeCurrentPage * pageSize, totalFilteredCount);
+  const displayedStudents = isServerPaginated ? studentsData : localPaginatedStudents;
+  const effectiveCurrentPage = isServerPaginated
+    ? (paginationMeta?.page ?? currentPage)
+    : safeCurrentPage;
+  const effectiveTotalPages = isServerPaginated
+    ? (paginationMeta?.totalPages ?? 1)
+    : localTotalPages;
+  const effectivePageSize = isServerPaginated
+    ? (paginationMeta?.pageSize ?? pageSize)
+    : pageSize;
+  const effectiveTotalItems = isServerPaginated
+    ? (paginationMeta?.totalItems ?? studentsData.length)
+    : localTotalFilteredCount;
 
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
@@ -212,7 +413,7 @@ export const StudentAnalyticsDashboard: React.FC<StudentAnalyticsDashboardProps>
 
             <button
               type="button"
-              onClick={() => setActivePerspective('conteudo')}
+              onClick={handleSelectContentPerspective}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                 activePerspective === 'conteudo'
                   ? 'bg-primary text-white shadow-sm'
@@ -236,7 +437,56 @@ export const StudentAnalyticsDashboard: React.FC<StudentAnalyticsDashboardProps>
       {/* Main Container */}
       <main className="flex-1 overflow-y-auto p-4 md:p-8 max-w-7xl mx-auto w-full space-y-6">
         {activePerspective === 'conteudo' ? (
-          <ContentAnalyticsView data={contentData} />
+          isLoadingContent && !contentData ? (
+            <div className="bg-surface border border-border-subtle rounded-xl p-12 flex flex-col items-center justify-center gap-3 text-text-muted">
+              <Loader2 size={28} className="animate-spin text-primary" />
+              <p className="text-sm font-medium text-white">
+                Carregando análises de conteúdo...
+              </p>
+            </div>
+          ) : contentError && !contentData ? (
+            <div className="bg-surface border border-error/30 rounded-xl p-8 flex flex-col items-center justify-center gap-4 text-center">
+              <div className="p-3 bg-error/10 text-error rounded-full">
+                <AlertCircle size={24} />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-white">
+                  Erro ao carregar análises de conteúdo
+                </p>
+                <p className="text-xs text-text-muted">{contentError}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadContentAnalytics(contentQuery)}
+                className="px-4 py-2 rounded-lg text-xs font-medium bg-primary text-white hover:bg-primary/90 transition-colors"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          ) : contentData ? (
+            <div className="space-y-4">
+              {contentError && (
+                <div className="bg-error/10 border border-error/30 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2 text-error">
+                    <AlertCircle size={16} />
+                    <span>{contentError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadContentAnalytics(contentQuery)}
+                    className="px-3 py-1.5 rounded-lg bg-error text-white font-medium hover:bg-error/90 transition-colors shrink-0"
+                  >
+                    Tentar novamente
+                  </button>
+                </div>
+              )}
+              <ContentViewWithQuery
+                data={contentData}
+                onQueryChange={handleContentQueryChange}
+                isLoading={isLoadingContent}
+              />
+            </div>
+          ) : null
         ) : (
           <>
             {/* KPI Cards da Turma */}
@@ -330,7 +580,7 @@ export const StudentAnalyticsDashboard: React.FC<StudentAnalyticsDashboardProps>
                   : 'text-text-muted hover:text-white'
               }`}
             >
-              Todos ({students.length})
+              Todos ({initialData.totalStudents})
             </button>
 
             <button
@@ -447,14 +697,46 @@ export const StudentAnalyticsDashboard: React.FC<StudentAnalyticsDashboardProps>
               </thead>
 
               <tbody className="divide-y divide-border-subtle/50 text-text-main">
-                {paginatedStudents.length === 0 ? (
+                {studentsError ? (
+                  <tr>
+                    <td colSpan={7} className="p-8 text-center">
+                      <div className="flex flex-col items-center justify-center gap-3">
+                        <div className="p-2.5 bg-error/10 text-error rounded-full">
+                          <AlertCircle size={20} />
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-sm font-semibold text-white">
+                            Não foi possível carregar os estudantes
+                          </p>
+                          <p className="text-xs text-text-muted">{studentsError}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStudentsRetryCount((c) => c + 1)}
+                          className="px-4 py-2 rounded-lg text-xs font-medium bg-primary text-white hover:bg-primary/90 transition-colors"
+                        >
+                          Tentar novamente
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ) : isLoadingStudents && displayedStudents.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="p-8 text-center text-text-muted text-sm">
+                      <div className="inline-flex items-center gap-2">
+                        <Loader2 size={16} className="animate-spin text-primary" />
+                        <span>Carregando estudantes...</span>
+                      </div>
+                    </td>
+                  </tr>
+                ) : displayedStudents.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="p-8 text-center text-text-muted text-sm">
                       Nenhum estudante encontrado para os filtros selecionados.
                     </td>
                   </tr>
                 ) : (
-                  paginatedStudents.map((student) => {
+                  displayedStudents.map((student) => {
                     return (
                       <tr
                         key={student.id}
@@ -566,74 +848,18 @@ export const StudentAnalyticsDashboard: React.FC<StudentAnalyticsDashboardProps>
             </table>
           </div>
 
-          {/* Barra de Paginação (SPEC-009) */}
-          <div className="p-4 border-t border-border-subtle bg-base/40 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
-            <div className="flex items-center gap-3 text-text-muted">
-              <div className="flex items-center gap-1.5">
-                <span>Exibir:</span>
-                <select
-                  aria-label="Itens por página"
-                  value={pageSize}
-                  onChange={(e) => handlePageSizeChange(Number(e.target.value))}
-                  className="bg-base border border-border-subtle text-white text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-primary transition-colors cursor-pointer"
-                >
-                  <option value={10}>10</option>
-                  <option value={25}>25</option>
-                  <option value={50}>50</option>
-                </select>
-                <span>por página</span>
-              </div>
-              <span className="text-border-subtle">|</span>
-              <span>
-                Mostrando {startRecord}–{endRecord} de {totalFilteredCount} estudantes
-              </span>
-            </div>
-
-            {/* Controles de Navegação */}
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setCurrentPage((prev) => Math.max(1, prev - 1))}
-                disabled={safeCurrentPage === 1}
-                aria-label="Anterior"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-border-subtle bg-base text-text-muted hover:text-white hover:border-primary disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-border-subtle disabled:hover:text-text-muted transition-colors"
-              >
-                <ChevronLeft size={14} />
-                <span>Anterior</span>
-              </button>
-
-              {/* Pílulas de Páginas */}
-              <div className="flex items-center gap-1">
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-                  <button
-                    key={pageNum}
-                    type="button"
-                    onClick={() => setCurrentPage(pageNum)}
-                    aria-current={pageNum === safeCurrentPage ? 'page' : undefined}
-                    aria-label={`Página ${pageNum}`}
-                    className={`w-8 h-8 rounded-lg text-xs font-mono font-medium transition-colors ${
-                      pageNum === safeCurrentPage
-                        ? 'bg-primary text-white shadow-sm font-bold'
-                        : 'bg-base text-text-muted hover:text-white border border-border-subtle'
-                    }`}
-                  >
-                    {pageNum}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
-                disabled={safeCurrentPage >= totalPages}
-                aria-label="Próximo"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-border-subtle bg-base text-text-muted hover:text-white hover:border-primary disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-border-subtle disabled:hover:text-text-muted transition-colors"
-              >
-                <span>Próximo</span>
-                <ChevronRight size={14} />
-              </button>
-            </div>
-          </div>
+          {/* Barra de Paginação (SPEC-009 / SPEC-010) */}
+          <PaginationBar
+            currentPage={effectiveCurrentPage}
+            totalPages={effectiveTotalPages}
+            pageSize={effectivePageSize}
+            pageSizeOptions={[10, 25, 50]}
+            totalItems={effectiveTotalItems}
+            itemLabel="estudantes"
+            isLoading={isLoadingStudents}
+            onPageChange={(newPage) => setCurrentPage(newPage)}
+            onPageSizeChange={handlePageSizeChange}
+          />
         </section>
           </>
         )}

@@ -9,7 +9,6 @@ import {
   Clock,
   ChevronDown,
   ChevronUp,
-  HelpCircle,
   Loader2,
 } from 'lucide-react';
 import type {
@@ -18,6 +17,8 @@ import type {
   StudentQuestionDetail,
   QuestionStudentStatus,
 } from '@/types';
+import { formatAnalyticsAnswer } from '@/lib/answerFormat';
+import { FormattedAnswerDisplay } from './FormattedAnswerDisplay';
 
 export interface StudentDetailModalProps {
   student: StudentMetricItem | null;
@@ -51,48 +52,30 @@ const STATUS_CONFIG: Record<
   },
 };
 
-function formatAnswer(answer: unknown): string {
-  if (answer === null || answer === undefined) return '';
-  if (typeof answer === 'string') return answer;
-  if (Array.isArray(answer)) return answer.join(' | ');
-  if (typeof answer === 'object') {
-    try {
-      return JSON.stringify(answer);
-    } catch {
-      return String(answer);
-    }
-  }
-  return String(answer);
-}
-
 export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
   student,
   isOpen,
   onClose,
 }) => {
   const [expandedPhases, setExpandedPhases] = useState<Record<string, boolean>>({});
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  const [lazyFases, setLazyFases] = useState<StudentPhaseDetail[] | null>(null);
+  const [fasesCache, setFasesCache] = useState<Record<string, StudentPhaseDetail[]>>({});
+  const [errorState, setErrorState] = useState<{ studentId: string; message: string } | null>(null);
+
+  const hasInlineFases = Boolean(student?.fases);
+  const cachedFases = student ? fasesCache[student.id] : undefined;
+  const studentError =
+    student && errorState?.studentId === student.id ? errorState.message : null;
+  const loading = Boolean(
+    isOpen && student && !hasInlineFases && cachedFases === undefined && !studentError
+  );
 
   useEffect(() => {
-    if (!isOpen || !student) {
-      setLazyFases(null);
-      setError(null);
-      setLoading(false);
+    if (!isOpen || !student || student.fases || student.id in fasesCache) {
       return;
     }
 
-    // Se o estudante já veio com as fases populadas, utiliza diretamente
-    if (student.fases) {
-      setLazyFases(student.fases);
-      return;
-    }
-
-    // Caso contrário, busca sob demanda via API (SPEC-009)
+    // Busca sob demanda via API (SPEC-009 / SPEC-010)
     let isMounted = true;
-    setLoading(true);
-    setError(null);
 
     fetch(`/api/analytics/students/${student.id}`)
       .then(async (res) => {
@@ -102,34 +85,39 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
         return res.json();
       })
       .then((data) => {
+        const fases: StudentPhaseDetail[] = data.fases || [];
         if (isMounted) {
-          setLazyFases(data.fases || []);
-          setLoading(false);
+          setFasesCache((prev) => ({ ...prev, [student.id]: fases }));
+          setErrorState((prev) => (prev?.studentId === student.id ? null : prev));
         }
       })
       .catch((err) => {
         if (isMounted) {
-          setError(err.message || 'Falha na comunicação com o servidor');
-          setLoading(false);
+          setErrorState({
+            studentId: student.id,
+            message: err.message || 'Falha na comunicação com o servidor',
+          });
         }
       });
 
     return () => {
       isMounted = false;
     };
-  }, [isOpen, student]);
+  }, [isOpen, student, fasesCache]);
 
   if (!isOpen || !student) return null;
 
   const togglePhase = (phaseId: string) => {
+    const key = `${student.id}:${phaseId}`;
     setExpandedPhases((prev) => ({
       ...prev,
-      [phaseId]: !prev[phaseId],
+      [key]: !prev[key],
     }));
   };
 
-  const isPhaseExpanded = (phaseId: string) => !!expandedPhases[phaseId];
-  const activeFases = student.fases || lazyFases || [];
+  const isPhaseExpanded = (phaseId: string) => !!expandedPhases[`${student.id}:${phaseId}`];
+  const activeFases = student.fases || cachedFases || [];
+  const error = studentError;
 
   return (
     <div
@@ -265,7 +253,11 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                     <div className="p-4 pt-0 space-y-3 border-t border-border-subtle/50 mt-2">
                       {fase.questoes.map((q: StudentQuestionDetail, idx: number) => {
                         const config = STATUS_CONFIG[q.status] || STATUS_CONFIG.nao_iniciada;
-                        const formattedAnswer = formatAnswer(q.ultimaResposta);
+                        const formattedAnswer = formatAnalyticsAnswer(
+                          q.ultimaResposta,
+                          q.tipo,
+                          q.answerContext
+                        );
 
                         return (
                           <div
@@ -298,12 +290,13 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                                 </span>
                               </div>
 
-                              {formattedAnswer && (
+                              {formattedAnswer.text && (
                                 <div className="flex items-center gap-1.5">
                                   <span className="text-text-muted text-[11px]">Última resposta:</span>
-                                  <span className="font-mono text-white bg-base px-2 py-0.5 rounded border border-border-subtle text-[11px] truncate max-w-xs">
-                                    {formattedAnswer}
-                                  </span>
+                                  <FormattedAnswerDisplay
+                                    formatted={formattedAnswer}
+                                    className={`${String(q.tipo).toLowerCase() === 'multipla_escolha' ? 'font-sans' : 'font-mono'} text-white bg-base px-2 py-0.5 rounded border border-border-subtle text-[11px] truncate max-w-xs`}
+                                  />
                                 </div>
                               )}
                             </div>

@@ -8,6 +8,11 @@ import type {
   CreateQuestionResult,
   QuestionDeletionImpact,
   ReorderQuestionsResult,
+  StudentAnalyticsQueryOptions,
+  StudentAnalyticsOverviewData,
+  ContentAnalyticsQueryOptions,
+  ContentAnalyticsOverviewData,
+  QuestionDetailData,
 } from '@/types';
 
 /**
@@ -243,5 +248,75 @@ export async function saveUserSubmissionApi(
   await parseApiResponse<{ success: boolean }>(
     res,
     'Falha ao salvar resposta no banco de dados'
+  );
+}
+
+/**
+ * Busca uma página de analytics dos estudantes com filtros e ordenação no servidor.
+ */
+export async function fetchStudentAnalyticsPageApi(
+  options: StudentAnalyticsQueryOptions = {},
+  signal?: AbortSignal
+): Promise<StudentAnalyticsOverviewData> {
+  const params = new URLSearchParams();
+  if (options.page !== undefined) params.set('page', String(options.page));
+  if (options.pageSize !== undefined) params.set('pageSize', String(options.pageSize));
+  if (options.search) params.set('search', options.search);
+  if (options.status) params.set('status', options.status);
+  if (options.sortField) params.set('sortField', options.sortField);
+  if (options.sortDirection) params.set('sortDirection', options.sortDirection);
+  if (options.includeKpis !== undefined) {
+    params.set('includeKpis', String(options.includeKpis));
+  }
+
+  const query = params.toString();
+  const url = query ? `/api/analytics/students?${query}` : '/api/analytics/students';
+  const res = await fetch(url, { cache: 'no-store', signal });
+  return parseApiResponse<StudentAnalyticsOverviewData>(
+    res,
+    'Falha ao carregar analytics de estudantes'
+  );
+}
+
+/**
+ * Busca os dados paginados de analytics de conteúdo (fases e questões).
+ */
+export async function fetchContentAnalyticsApi(
+  options: ContentAnalyticsQueryOptions = {},
+  signal?: AbortSignal
+): Promise<ContentAnalyticsOverviewData> {
+  const params = new URLSearchParams();
+  if (options.phasePage !== undefined) params.set('phasePage', String(options.phasePage));
+  if (options.phasePageSize !== undefined) params.set('phasePageSize', String(options.phasePageSize));
+  if (options.questionPage !== undefined) params.set('questionPage', String(options.questionPage));
+  if (options.questionPageSize !== undefined) params.set('questionPageSize', String(options.questionPageSize));
+  if (options.phaseId) params.set('phaseId', options.phaseId);
+  if (options.lens) params.set('lens', options.lens);
+  if (options.type) params.set('type', options.type);
+  if (options.search) params.set('search', options.search);
+
+  const query = params.toString();
+  const url = query ? `/api/analytics/content?${query}` : '/api/analytics/content';
+  const res = await fetch(url, { cache: 'no-store', signal });
+  return parseApiResponse<ContentAnalyticsOverviewData>(
+    res,
+    'Falha ao carregar analytics de conteúdo'
+  );
+}
+
+/**
+ * Busca os detalhes completos de uma questão específica para o modal de diagnóstico.
+ */
+export async function fetchQuestionDetailAnalyticsApi(
+  questionId: string,
+  signal?: AbortSignal
+): Promise<QuestionDetailData> {
+  const res = await fetch(
+    `/api/analytics/questions/${encodeURIComponent(questionId)}`,
+    { cache: 'no-store', signal }
+  );
+  return parseApiResponse<QuestionDetailData>(
+    res,
+    'Falha ao carregar detalhes da questão'
   );
 }

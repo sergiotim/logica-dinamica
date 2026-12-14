@@ -220,6 +220,16 @@ export type QuestionStudentStatus =
   | 'pendente_com_erros'
   | 'nao_iniciada';
 
+export interface QuestionAnswerOptionRef {
+  id: string;
+  texto: string;
+}
+
+export interface QuestionAnswerContext {
+  frases?: QuestionAnswerOptionRef[];
+  opcoes?: QuestionAnswerOptionRef[];
+}
+
 export interface StudentQuestionDetail {
   questionId: string;
   enunciado: string;
@@ -229,6 +239,7 @@ export interface StudentQuestionDetail {
   errosCount: number;
   tentativasTotal: number;
   ultimaResposta: unknown;
+  answerContext?: QuestionAnswerContext;
 }
 
 export interface StudentPhaseDetail {
@@ -259,12 +270,54 @@ export interface StudentDetailData {
   fases: StudentPhaseDetail[];
 }
 
+export interface PaginationMeta {
+  page: number;
+  pageSize: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+export type StudentFilterStatus = 'todos' | 'em_andamento' | 'concluidos' | 'nao_iniciados';
+
+export type StudentSortField =
+  | 'name'
+  | 'porcentagemConcluida'
+  | 'totalErros'
+  | 'acertosDePrimeira'
+  | 'ultimaAtividade';
+
+export type AnalyticsSortDirection = 'asc' | 'desc';
+
+export interface StudentAnalyticsQueryOptions {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  status?: StudentFilterStatus;
+  sortField?: StudentSortField;
+  sortDirection?: AnalyticsSortDirection;
+  includeKpis?: boolean;
+}
+
+export type ContentQuestionLens = 'mais_dificeis' | 'mais_faceis' | 'gargalos' | 'ordem_curso';
+
+export interface ContentAnalyticsQueryOptions {
+  phasePage?: number;
+  phasePageSize?: number;
+  questionPage?: number;
+  questionPageSize?: number;
+  phaseId?: string | null;
+  lens?: ContentQuestionLens;
+  type?: string;
+  search?: string;
+}
+
 export interface StudentAnalyticsOverviewData {
   totalStudents: number;
   mediaConclusaoTurma: number;
   concluidosTotal: number;
   naoIniciadosTotal: number;
   students: StudentMetricItem[];
+  pagination?: PaginationMeta;
   contentAnalytics?: ContentAnalyticsOverviewData;
 }
 
@@ -309,6 +362,13 @@ export interface QuestionAnalyticsItem {
   rapidGuessCount: number;
   difficultyScore: number;
   difficultyLevel: DifficultyLevel;
+  answerContext?: QuestionAnswerContext;
+  topErrors?: CommonErrorItem[];
+  studentBreakdown?: QuestionStudentBreakdownItem[];
+}
+
+export interface QuestionDetailData {
+  question: QuestionAnalyticsItem;
   topErrors: CommonErrorItem[];
   studentBreakdown: QuestionStudentBreakdownItem[];
 }
@@ -344,6 +404,8 @@ export interface ContentAnalyticsOverviewData {
   criticalQuestion: QuestionAnalyticsItem | null;
   phases: PhaseAnalyticsSummaryItem[];
   questions: QuestionAnalyticsItem[];
+  phasesPagination?: PaginationMeta;
+  questionsPagination?: PaginationMeta;
 }
 
 
