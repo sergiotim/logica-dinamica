@@ -33,8 +33,19 @@ import { getUserSubmissions, saveUserSubmission } from '@/lib/db';
 import { getServerSession } from 'next-auth';
 
 describe('/api/submissions Route Handler', () => {
+  const originalTeacherEmails = process.env.TEACHER_EMAILS;
+
   beforeEach(() => {
     jest.clearAllMocks();
+    delete process.env.TEACHER_EMAILS;
+  });
+
+  afterAll(() => {
+    if (originalTeacherEmails === undefined) {
+      delete process.env.TEACHER_EMAILS;
+    } else {
+      process.env.TEACHER_EMAILS = originalTeacherEmails;
+    }
   });
 
   describe('GET', () => {
@@ -61,6 +72,41 @@ describe('/api/submissions Route Handler', () => {
       expect(json.submissions).toHaveLength(1);
       expect(json.submissions[0].questionId).toBe('q-1');
       expect(getUserSubmissions).toHaveBeenCalledWith('user-1');
+    });
+
+    it('retorna 200 com lista vazia sem consultar banco para professor (role TEACHER ou Preview)', async () => {
+      (getServerSession as jest.Mock).mockResolvedValue({
+        user: { id: 'prof-1', email: 'prof@ulbra.br', role: 'TEACHER' },
+      });
+
+      const resGoogle = await GET();
+      expect(resGoogle.status).toBe(200);
+      expect(await resGoogle.json()).toEqual({ submissions: [] });
+
+      (getServerSession as jest.Mock).mockResolvedValue({
+        user: {
+          id: 'prev-1',
+          email: 'preview-teacher@logica-dinamica.local',
+          role: 'TEACHER',
+        },
+      });
+
+      const resPreview = await GET();
+      expect(resPreview.status).toBe(200);
+      expect(await resPreview.json()).toEqual({ submissions: [] });
+      expect(getUserSubmissions).not.toHaveBeenCalled();
+    });
+
+    it('retorna 200 com lista vazia quando e-mail está em TEACHER_EMAILS mesmo com role STUDENT na sessão', async () => {
+      process.env.TEACHER_EMAILS = 'prof@ulbra.br';
+      (getServerSession as jest.Mock).mockResolvedValue({
+        user: { id: 'prof-1', email: 'prof@ulbra.br', role: 'STUDENT' },
+      });
+
+      const res = await GET();
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ submissions: [] });
+      expect(getUserSubmissions).not.toHaveBeenCalled();
     });
   });
 
@@ -109,12 +155,63 @@ describe('/api/submissions Route Handler', () => {
       expect(res.status).toBe(200);
       const json = await res.json();
       expect(json.success).toBe(true);
+      expect(json.persisted).toBe(true);
       expect(saveUserSubmission).toHaveBeenCalledWith({
         userId: 'user-1',
         questionId: 'q-1',
         isCorrect: true,
         answer: { f1: 'P' },
       });
+    });
+
+    it('retorna 200 { success: true, persisted: false } sem gravar no banco para professor Google', async () => {
+      (getServerSession as jest.Mock).mockResolvedValue({
+        user: { id: 'prof-1', email: 'prof@ulbra.br', role: 'TEACHER' },
+      });
+
+      const mockReq = {
+        json: async () => ({ questionId: 'q-1', isCorrect: true, answer: { f1: 'P' } }),
+      } as unknown as Request;
+
+      const res = await POST(mockReq);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true, persisted: false });
+      expect(saveUserSubmission).not.toHaveBeenCalled();
+    });
+
+    it('retorna 200 { success: true, persisted: false } sem gravar no banco para Professor (Preview)', async () => {
+      (getServerSession as jest.Mock).mockResolvedValue({
+        user: {
+          id: 'prev-1',
+          email: 'preview-teacher@logica-dinamica.local',
+          role: 'TEACHER',
+        },
+      });
+
+      const mockReq = {
+        json: async () => ({ questionId: 'q-1', isCorrect: false, answer: { f1: 'C' } }),
+      } as unknown as Request;
+
+      const res = await POST(mockReq);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true, persisted: false });
+      expect(saveUserSubmission).not.toHaveBeenCalled();
+    });
+
+    it('retorna 200 { success: true, persisted: false } quando e-mail está em TEACHER_EMAILS mesmo com role STUDENT na sessão', async () => {
+      process.env.TEACHER_EMAILS = 'prof@ulbra.br';
+      (getServerSession as jest.Mock).mockResolvedValue({
+        user: { id: 'prof-1', email: 'prof@ulbra.br', role: 'STUDENT' },
+      });
+
+      const mockReq = {
+        json: async () => ({ questionId: 'q-1', isCorrect: true, answer: { f1: 'P' } }),
+      } as unknown as Request;
+
+      const res = await POST(mockReq);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true, persisted: false });
+      expect(saveUserSubmission).not.toHaveBeenCalled();
     });
   });
 });
