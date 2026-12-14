@@ -207,7 +207,21 @@ describe('db.ts (Neon PostgreSQL Service)', () => {
   });
 
   describe('getPhaseDeletionImpact()', () => {
-    it('retorna contagem de questões, submissões e alunos distintos afetados', async () => {
+    const originalTeacherEmails = process.env.TEACHER_EMAILS;
+
+    beforeEach(() => {
+      delete process.env.TEACHER_EMAILS;
+    });
+
+    afterAll(() => {
+      if (originalTeacherEmails === undefined) {
+        delete process.env.TEACHER_EMAILS;
+      } else {
+        process.env.TEACHER_EMAILS = originalTeacherEmails;
+      }
+    });
+
+    it('retorna contagem de questões, submissões e alunos distintos afetados filtrando apenas alunos reais', async () => {
       (prisma.phase.findUnique as jest.Mock).mockResolvedValue({
         id: 'fase-1',
         _count: { questions: 4 },
@@ -221,22 +235,63 @@ describe('db.ts (Neon PostgreSQL Service)', () => {
 
       const impact = await getPhaseDeletionImpact('fase-1');
 
+      const expectedUserFilter = {
+        role: 'STUDENT',
+        OR: [
+          { email: null },
+          { NOT: { email: { endsWith: '@logica-dinamica.local', mode: 'insensitive' } } },
+        ],
+      };
+
       expect(prisma.phase.findUnique).toHaveBeenCalledWith({
         where: { id: 'fase-1' },
         select: { id: true, _count: { select: { questions: true } } },
       });
       expect(prisma.submission.count).toHaveBeenCalledWith({
-        where: { question: { phaseId: 'fase-1' } },
+        where: { question: { phaseId: 'fase-1' }, user: expectedUserFilter },
       });
       expect(prisma.submission.groupBy).toHaveBeenCalledWith({
         by: ['userId'],
-        where: { question: { phaseId: 'fase-1' } },
+        where: { question: { phaseId: 'fase-1' }, user: expectedUserFilter },
       });
       expect(impact).toEqual({
         phaseId: 'fase-1',
         questionsCount: 4,
         submissionsCount: 15,
         studentsAffectedCount: 3,
+      });
+    });
+
+    it('exclui também contas de TEACHER_EMAILS ao calcular impacto de exclusão de fase', async () => {
+      process.env.TEACHER_EMAILS = 'prof@ulbra.br';
+      (prisma.phase.findUnique as jest.Mock).mockResolvedValue({
+        id: 'fase-1',
+        _count: { questions: 2 },
+      });
+      (prisma.submission.count as jest.Mock).mockResolvedValue(0);
+      (prisma.submission.groupBy as jest.Mock).mockResolvedValue([]);
+
+      await getPhaseDeletionImpact('fase-1');
+
+      const expectedUserFilter = {
+        role: 'STUDENT',
+        OR: [
+          { email: null },
+          {
+            AND: [
+              { NOT: { email: { endsWith: '@logica-dinamica.local', mode: 'insensitive' } } },
+              { NOT: { email: { in: ['prof@ulbra.br'], mode: 'insensitive' } } },
+            ],
+          },
+        ],
+      };
+
+      expect(prisma.submission.count).toHaveBeenCalledWith({
+        where: { question: { phaseId: 'fase-1' }, user: expectedUserFilter },
+      });
+      expect(prisma.submission.groupBy).toHaveBeenCalledWith({
+        by: ['userId'],
+        where: { question: { phaseId: 'fase-1' }, user: expectedUserFilter },
       });
     });
 

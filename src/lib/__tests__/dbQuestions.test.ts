@@ -225,7 +225,21 @@ describe('db.ts — Operações Granulares de Questões (ADR-003 / Issue #6)', (
   });
 
   describe('getQuestionDeletionImpact()', () => {
-    it('retorna contagem de submissões e alunos distintos afetados pela exclusão da questão', async () => {
+    const originalTeacherEmails = process.env.TEACHER_EMAILS;
+
+    beforeEach(() => {
+      delete process.env.TEACHER_EMAILS;
+    });
+
+    afterAll(() => {
+      if (originalTeacherEmails === undefined) {
+        delete process.env.TEACHER_EMAILS;
+      } else {
+        process.env.TEACHER_EMAILS = originalTeacherEmails;
+      }
+    });
+
+    it('retorna contagem de submissões e alunos distintos afetados filtrando apenas alunos reais', async () => {
       (prisma.question.findUnique as jest.Mock).mockResolvedValue({ id: 'q-1' });
       (prisma.submission.count as jest.Mock).mockResolvedValue(9);
       (prisma.submission.groupBy as jest.Mock).mockResolvedValue([
@@ -235,21 +249,59 @@ describe('db.ts — Operações Granulares de Questões (ADR-003 / Issue #6)', (
 
       const impact = await getQuestionDeletionImpact('q-1');
 
+      const expectedUserFilter = {
+        role: 'STUDENT',
+        OR: [
+          { email: null },
+          { NOT: { email: { endsWith: '@logica-dinamica.local', mode: 'insensitive' } } },
+        ],
+      };
+
       expect(prisma.question.findUnique).toHaveBeenCalledWith({
         where: { id: 'q-1' },
         select: { id: true },
       });
       expect(prisma.submission.count).toHaveBeenCalledWith({
-        where: { questionId: 'q-1' },
+        where: { questionId: 'q-1', user: expectedUserFilter },
       });
       expect(prisma.submission.groupBy).toHaveBeenCalledWith({
         by: ['userId'],
-        where: { questionId: 'q-1' },
+        where: { questionId: 'q-1', user: expectedUserFilter },
       });
       expect(impact).toEqual({
         questionId: 'q-1',
         submissionsCount: 9,
         studentsAffectedCount: 2,
+      });
+    });
+
+    it('exclui também contas de TEACHER_EMAILS ao calcular impacto de exclusão de questão', async () => {
+      process.env.TEACHER_EMAILS = 'prof@ulbra.br';
+      (prisma.question.findUnique as jest.Mock).mockResolvedValue({ id: 'q-1' });
+      (prisma.submission.count as jest.Mock).mockResolvedValue(0);
+      (prisma.submission.groupBy as jest.Mock).mockResolvedValue([]);
+
+      await getQuestionDeletionImpact('q-1');
+
+      const expectedUserFilter = {
+        role: 'STUDENT',
+        OR: [
+          { email: null },
+          {
+            AND: [
+              { NOT: { email: { endsWith: '@logica-dinamica.local', mode: 'insensitive' } } },
+              { NOT: { email: { in: ['prof@ulbra.br'], mode: 'insensitive' } } },
+            ],
+          },
+        ],
+      };
+
+      expect(prisma.submission.count).toHaveBeenCalledWith({
+        where: { questionId: 'q-1', user: expectedUserFilter },
+      });
+      expect(prisma.submission.groupBy).toHaveBeenCalledWith({
+        by: ['userId'],
+        where: { questionId: 'q-1', user: expectedUserFilter },
       });
     });
 
