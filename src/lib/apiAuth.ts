@@ -1,5 +1,6 @@
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { isTeacherSessionUser } from '@/lib/teacherAuth';
 
 export async function checkTeacherAuth(): Promise<
   { authorized: true } | { authorized: false; status: 401 | 403; error: string }
@@ -13,17 +14,7 @@ export async function checkTeacherAuth(): Promise<
     };
   }
 
-  if (session.user.role === 'TEACHER') {
-    return { authorized: true };
-  }
-
-  const email = session.user.email.trim().toLowerCase();
-  const teacherEmails = (process.env.TEACHER_EMAILS || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-
-  if (!teacherEmails.includes(email)) {
+  if (!isTeacherSessionUser(session.user)) {
     return {
       authorized: false,
       status: 403,
