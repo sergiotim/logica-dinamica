@@ -1,5 +1,10 @@
 import { prisma } from '@/lib/prisma';
 import { isPreviewUserEmail, PREVIEW_EMAIL_DOMAIN } from '@/lib/previewAuth';
+import {
+  buildRealStudentUserWhere,
+  getTeacherEmails,
+  isTeacherEmail,
+} from '@/lib/teacherAuth';
 import { extractQuestionAnswerContext } from '@/lib/answerFormat';
 import type {
   GlobalAnalyticsData,
@@ -373,16 +378,21 @@ function buildStudentMetricItem(
 }
 
 /**
- * Constrói o filtro base de estudantes reais (excluindo contas de preview).
+ * Constrói o filtro base de estudantes reais (excluindo contas de preview e TEACHER_EMAILS).
  */
 function buildBaseStudentWhere() {
-  return {
-    role: 'STUDENT' as const,
-    OR: [
-      { email: null },
-      { NOT: { email: { endsWith: PREVIEW_EMAIL_DOMAIN, mode: 'insensitive' as const } } },
-    ],
-  };
+  return buildRealStudentUserWhere();
+}
+
+/**
+ * Constrói cláusula SQL para excluir e-mails listados em TEACHER_EMAILS.
+ */
+function buildTeacherEmailsExclusionSql(): Prisma.Sql {
+  const teacherEmails = getTeacherEmails();
+  if (teacherEmails.length === 0) {
+    return Prisma.empty;
+  }
+  return Prisma.sql`AND (u.email IS NULL OR LOWER(u.email) NOT IN (${Prisma.join(teacherEmails)}))`;
 }
 
 /**
@@ -527,6 +537,7 @@ function queryGlobalStudentKpis(
   totalQuestoesAtivas: number
 ): Promise<StudentKpiRow[]> {
   const previewLikePattern = `%${PREVIEW_EMAIL_DOMAIN.toLowerCase()}`;
+  const teacherEmailsExclusionSql = buildTeacherEmailsExclusionSql();
   return prisma.$queryRaw<StudentKpiRow[]>(Prisma.sql`
     WITH student_stats AS (
       SELECT
@@ -539,6 +550,7 @@ function queryGlobalStudentKpis(
         AND s."questionId" IN (${Prisma.join(activeQuestionIds)})
       WHERE u.role = 'STUDENT'
         AND (u.email IS NULL OR LOWER(u.email) NOT LIKE ${previewLikePattern})
+        ${teacherEmailsExclusionSql}
       GROUP BY u.id
     )
     SELECT
@@ -831,6 +843,7 @@ export async function getStudentAnalyticsOverview(
           LEFT JOIN active_subs a ON a."userId" = u.id
           WHERE u.role = 'STUDENT'
             AND (u.email IS NULL OR LOWER(u.email) NOT LIKE ${previewLikePattern})
+            ${buildTeacherEmailsExclusionSql()}
             ${searchSql}
           GROUP BY u.id, u.name, u.email, u.image
         ),
@@ -1433,6 +1446,7 @@ export async function getContentAnalyticsOverview(
         INNER JOIN "User" u ON u.id = s."userId"
         WHERE u.role = 'STUDENT'
           AND (u.email IS NULL OR LOWER(u.email) NOT LIKE ${previewLikePattern})
+          ${buildTeacherEmailsExclusionSql()}
           AND s."questionId" IN (${Prisma.join(activeQuestionIds)})
       ),
       user_question AS (
@@ -1527,7 +1541,9 @@ export async function getQuestionDetailAnalytics(
     }),
   ]);
 
-  const students = rawStudents.filter((s) => !isPreviewUserEmail(s.email));
+  const students = rawStudents.filter(
+    (s) => !isPreviewUserEmail(s.email) && !isTeacherEmail(s.email)
+  );
   const totalStudents = students.length;
 
   let attemptedCount = 0;
