@@ -100,16 +100,16 @@ sequenceDiagram
 
 ### `GET /api/submissions`
 - **Autenticação:** Obrigatória (Sessão NextAuth ativa).
-- **Finalidade:** Retornar todas as submissões corretas registradas para o usuário logado.
+- **Finalidade:** Retornar todas as submissões registradas para o estudante logado.
+- **Isolamento Docente:** Para professores (`role === 'TEACHER'` ou e-mail em `TEACHER_EMAILS`, incluindo `Professor (Preview)`), retorna `200 { submissions: [] }` sem consultar o banco.
 - **Resposta de Sucesso (`200 OK`):**
   ```json
   {
     "submissions": [
       {
-        "id": "sub_cm123abc",
         "questionId": "q_789xyz",
         "isCorrect": true,
-        "createdAt": "2026-09-14T02:30:00.000Z"
+        "answer": { "f1": "P" }
       }
     ]
   }
@@ -117,7 +117,8 @@ sequenceDiagram
 
 ### `POST /api/submissions`
 - **Autenticação:** Obrigatória (Sessão NextAuth ativa).
-- **Finalidade:** Registrar ou atualizar o resultado de uma questão resolvida pelo aluno.
+- **Finalidade:** Registrar uma tentativa de questão resolvida pelo estudante (histórico append-only via `prisma.submission.create`, conforme SPEC-007).
+- **Isolamento Docente:** Para professores (`role === 'TEACHER'` ou e-mail em `TEACHER_EMAILS`, incluindo `Professor (Preview)`), retorna `200 { success: true, persisted: false }` sem criar registro na tabela `Submission`.
 - **Payload (`Content-Type: application/json`):**
   ```json
   {
@@ -129,21 +130,15 @@ sequenceDiagram
   }
   ```
 - **Validações do Endpoint:**
-  - Verifica sessão ativa (`session?.user?.id`). Se ausente, retorna `401 Unauthorized`.
-  - Valida se `questionId` foi fornecido e se `isCorrect` é booleano. Se inválido, retorna `400 Bad Request`.
-  - Realiza `prisma.submission.upsert()` com base na chave composta `userId_questionId`.
+  - Verifica sessão ativa (`session?.user?.email`). Se ausente, retorna `401 Unauthorized`.
+  - Valida se `questionId` foi fornecido. Se inválido, retorna `400 Bad Request`.
+  - Para estudantes, realiza `prisma.submission.create(...)` registrando cada tentativa.
 - **Resposta de Sucesso (`200 OK`):**
-  ```json
-  {
-    "success": true,
-    "submission": {
-      "id": "sub_cm123abc",
-      "questionId": "q_789xyz",
-      "isCorrect": true,
-      "updatedAt": "2026-09-14T02:35:00.000Z"
-    }
-  }
-  ```
+  - Estudantes: `{ "success": true, "persisted": true }`
+  - Professores / Preview Teacher: `{ "success": true, "persisted": false }`
+
+### Isolamento em Alertas de Impacto e Analytics
+Tanto os alertas de impacto de exclusão (`getPhaseDeletionImpact`, `getQuestionDeletionImpact` em `src/lib/db.ts`) quanto as consultas de Analytics (`src/lib/analytics.ts`) utilizam o filtro unificado de aluno real (`buildRealStudentUserWhere()` em `src/lib/teacherAuth.ts`), considerando apenas `User.role = 'STUDENT'` e excluindo contas de preview (`@logica-dinamica.local`) e e-mails listados em `TEACHER_EMAILS`.
 
 ---
 
