@@ -14,6 +14,7 @@ jest.mock('@/lib/prisma', () => ({
   prisma: {
     user: {
       upsert: jest.fn(),
+      update: jest.fn(),
     },
   },
 }));
@@ -188,5 +189,148 @@ describe('Autenticação em ambiente de Preview', () => {
     } as Parameters<typeof jwtCallback>[0]);
 
     expect(googleTeacherToken.role).toBe('TEACHER');
+  });
+
+  describe('Sincronização de role de TEACHER_EMAILS no banco (Issue #36)', () => {
+    it('promove User.role de STUDENT para TEACHER no Postgres durante login Google', async () => {
+      process.env.TEACHER_EMAILS = 'prof@ulbra.br';
+      const options = getAuthOptions();
+      const jwtCallback = options.callbacks!.jwt!;
+
+      const token = await jwtCallback({
+        token: {},
+        user: {
+          id: 'google-prof-1',
+          email: 'prof@ulbra.br',
+          role: 'STUDENT',
+        },
+        account: {
+          provider: 'google',
+          type: 'oauth',
+          providerAccountId: '123',
+        },
+      } as Parameters<typeof jwtCallback>[0]);
+
+      expect(token.role).toBe('TEACHER');
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'google-prof-1' },
+        data: { role: 'TEACHER' },
+      });
+    });
+
+    it('rebaixa User.role de TEACHER para STUDENT quando e-mail é removido de TEACHER_EMAILS', async () => {
+      process.env.TEACHER_EMAILS = 'outro@ulbra.br';
+      const options = getAuthOptions();
+      const jwtCallback = options.callbacks!.jwt!;
+
+      const token = await jwtCallback({
+        token: {},
+        user: {
+          id: 'google-ex-prof-1',
+          email: 'ex-prof@ulbra.br',
+          role: 'TEACHER',
+        },
+        account: {
+          provider: 'google',
+          type: 'oauth',
+          providerAccountId: '456',
+        },
+      } as Parameters<typeof jwtCallback>[0]);
+
+      expect(token.role).toBe('STUDENT');
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'google-ex-prof-1' },
+        data: { role: 'STUDENT' },
+      });
+    });
+
+    it('não chama prisma.user.update quando User.role já está sincronizado', async () => {
+      process.env.TEACHER_EMAILS = 'prof@ulbra.br';
+      const options = getAuthOptions();
+      const jwtCallback = options.callbacks!.jwt!;
+
+      await jwtCallback({
+        token: {},
+        user: {
+          id: 'google-prof-1',
+          email: 'prof@ulbra.br',
+          role: 'TEACHER',
+        },
+        account: {
+          provider: 'google',
+          type: 'oauth',
+          providerAccountId: '123',
+        },
+      } as Parameters<typeof jwtCallback>[0]);
+
+      await jwtCallback({
+        token: {},
+        user: {
+          id: 'google-aluno-1',
+          email: 'aluno@ulbra.br',
+          role: 'STUDENT',
+        },
+        account: {
+          provider: 'google',
+          type: 'oauth',
+          providerAccountId: '789',
+        },
+      } as Parameters<typeof jwtCallback>[0]);
+
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('não chama prisma.user.update no callback jwt para login via PREVIEW_PROVIDER_ID', async () => {
+      process.env.VERCEL_ENV = 'preview';
+      process.env.TEACHER_EMAILS = 'prof@ulbra.br';
+      const options = getAuthOptions();
+      const jwtCallback = options.callbacks!.jwt!;
+
+      const token = await jwtCallback({
+        token: {},
+        user: {
+          id: 'db-preview-teacher',
+          email: 'preview-teacher@logica-dinamica.local',
+          role: 'TEACHER',
+        },
+        account: {
+          provider: PREVIEW_PROVIDER_ID,
+          type: 'credentials',
+          providerAccountId: 'preview-teacher',
+        },
+      } as Parameters<typeof jwtCallback>[0]);
+
+      expect(token.role).toBe('TEACHER');
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('não bloqueia o login quando prisma.user.update falha no Postgres', async () => {
+      process.env.TEACHER_EMAILS = 'prof@ulbra.br';
+      (prisma.user.update as jest.Mock).mockRejectedValueOnce(new Error('DB timeout'));
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      try {
+        const options = getAuthOptions();
+        const jwtCallback = options.callbacks!.jwt!;
+
+        const token = await jwtCallback({
+          token: {},
+          user: {
+            id: 'google-prof-1',
+            email: 'prof@ulbra.br',
+            role: 'STUDENT',
+          },
+          account: {
+            provider: 'google',
+            type: 'oauth',
+            providerAccountId: '123',
+          },
+        } as Parameters<typeof jwtCallback>[0]);
+
+        expect(token.role).toBe('TEACHER');
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
   });
 });

@@ -8,6 +8,7 @@ import {
   getPreviewUserConfig,
   isPreviewAuthEnabled,
 } from '@/lib/previewAuth';
+import { isTeacherEmail } from '@/lib/teacherAuth';
 
 export function getAuthOptions(): NextAuthOptions {
   const providers: NextAuthOptions['providers'] = [
@@ -89,12 +90,21 @@ export function getAuthOptions(): NextAuthOptions {
           if (account?.provider === PREVIEW_PROVIDER_ID && isPreviewAuthEnabled()) {
             token.role = user.role === 'TEACHER' ? 'TEACHER' : 'STUDENT';
           } else {
-            const teacherEmails = (process.env.TEACHER_EMAILS || '')
-              .split(',')
-              .map((e) => e.trim().toLowerCase())
-              .filter(Boolean);
-            const email = (user.email || '').toLowerCase();
-            token.role = teacherEmails.includes(email) ? 'TEACHER' : 'STUDENT';
+            const expectedRole: 'TEACHER' | 'STUDENT' = isTeacherEmail(user.email)
+              ? 'TEACHER'
+              : 'STUDENT';
+            token.role = expectedRole;
+
+            if (user.id && user.role !== expectedRole) {
+              try {
+                await prisma.user.update({
+                  where: { id: user.id },
+                  data: { role: expectedRole },
+                });
+              } catch (error) {
+                console.error('Erro ao sincronizar role do usuário no banco:', error);
+              }
+            }
           }
           if (user.image) {
             token.picture = user.image;
